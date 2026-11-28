@@ -29,7 +29,7 @@ function load(file, mocks = {}) {
   const blocked = [
     ['app/api/admin/donations/route.ts', 'POST'], ['app/api/admin/donations/[id]/route.ts', 'PATCH'], ['app/api/admin/donations/[id]/route.ts', 'PUT'],
     ['app/api/admin/donations/[id]/route.ts', 'DELETE'], ['app/api/admin/donations/import/route.ts', 'POST'],
-    ['app/api/admin/plans/[id]/route.ts', 'PATCH'], ['app/api/admin/plans/[id]/route.ts', 'PUT'], ['app/api/admin/plans/[id]/route.ts', 'DELETE']
+    ['app/api/admin/plans/[id]/route.ts', 'PATCH'], ['app/api/admin/plans/[id]/route.ts', 'PUT']
   ];
   for (const [file, method] of blocked) {
     const route = load(file, mocks);
@@ -41,6 +41,28 @@ function load(file, mocks = {}) {
     assert.equal((await route[method](req(method, {}), ctx)).status, 401, 'auth is checked first');
   }
   assert.deepEqual(calls, [], 'blocked routes never touch the database');
+
+  // Cancelling a legacy-only plan: reason required, refused for mirrored plans, audit-logged, rolled back without a log entry.
+  const state = { mirrored: false, plan: { id: 'p1', display_name: 'X' }, updates: [] };
+  const fake = { from(table) {
+    const q = { _t: table, _u: null, select() { return q; }, eq() { return q; }, update(v) { q._u = v; return q; },
+      maybeSingle: async () => table === 'pledges' ? { data: state.mirrored ? { id: 'pl' } : null, error: null } : (state.updates.push(q._u), { data: state.plan, error: null }),
+      then(res) { state.updates.push(q._u); return Promise.resolve({ error: null }).then(res); } };
+    return q; } };
+  const audits = []; let auditFails = false;
+  const cancel = load('app/api/admin/plans/[id]/route.ts', { ...mocks, '@/lib/supabase/server': { supabaseAdmin: () => fake },
+    '@/lib/auth': { requireAdmin: async () => null, getAdminUser: async () => ({ id: 'u1', name: 'Admin' }) },
+    '@/lib/admin/audit': { writeAudit: async e => { if (auditFails) throw new Error('x'); audits.push(e); } } });
+  assert.equal((await cancel.DELETE(req('DELETE', {}), ctx)).status, 400, 'reason required');
+  assert.equal((await cancel.DELETE(req('DELETE', { reason: 'ab' }), ctx)).status, 400);
+  state.mirrored = true;
+  assert.equal((await cancel.DELETE(req('DELETE', { reason: 'Duplicate plan' }), ctx)).status, 409, 'mirrored plans are cancelled in Löften');
+  state.mirrored = false;
+  assert.equal((await cancel.DELETE(req('DELETE', { reason: 'Duplicate plan' }), ctx)).status, 200);
+  assert.equal(audits.length, 1); assert.equal(audits[0].action, 'plan.cancel'); assert.equal(audits[0].changes.reason.to, 'Duplicate plan');
+  auditFails = true; state.updates.length = 0;
+  assert.equal((await cancel.DELETE(req('DELETE', { reason: 'Duplicate plan' }), ctx)).status, 500);
+  assert.equal(state.updates.at(-1).status, 'active', 'cancellation is undone when the log entry fails');
 
   // The one route kept open records the instalment and then gives it a transaction (idempotent backfill).
   allowed = true;
