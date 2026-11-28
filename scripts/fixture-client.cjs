@@ -1,5 +1,5 @@
 // PostgreSQL-backed Supabase test double. Only used with isolated fixture data.
-const allowed = new Set(['admins','donors','donor_profiles','donor_consents','campaign_settings','campaign_totals','campaigns','campaign_stats','transactions','installment_balances','public_donations','broadcast_log','notification_templates','audit_log','pledges','pledge_installments']);
+const allowed = new Set(['admins','donors','donor_profiles','donor_consents','campaign_settings','campaign_totals','campaigns','campaign_stats','homepage_totals','transactions','installment_balances','public_donations','broadcast_log','notification_templates','audit_log','pledges','pledge_installments']);
 const ident = value => { if (!/^[a-z_]+$/.test(value)) throw new Error('Invalid fixture identifier'); return '"'+value+'"'; };
 function fixtureClient(db) {
   return { from(table) {

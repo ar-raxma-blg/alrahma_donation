@@ -29,6 +29,12 @@ export default async function Overview() {
         {owner && <Link href="/admin/betalsatt#insamling" className={adminPanelPrimaryButton}>Ändra total och mål</Link>}
       </div>
       {d.homepage ? <OverviewFundraising {...d.homepage} /> : <Card><p role="alert" className="text-sm text-red-700">Kunde inte läsa hemsidans insamling. Ladda om sidan för aktuella belopp.</p></Card>}
+      {d.openingBalance && <Card><h3 className="text-sm font-extrabold">Så räknas totalen</h3><dl className="mt-2 grid gap-1 text-sm sm:grid-cols-[auto_1fr] sm:gap-x-6">
+        <dt className="text-mosque-ink/60">Bekräftade betalningar</dt><dd className="font-bold">{fmtSEK(d.openingBalance.confirmed)}</dd>
+        <dt className="text-mosque-ink/60">Ingående saldo (före systemet)</dt><dd className="font-bold">{fmtSEK(d.openingBalance.opening)}</dd>
+        <dt className="text-mosque-ink/60">Totalt på hemsidan</dt><dd className="font-bold">{fmtSEK(d.openingBalance.confirmed + d.openingBalance.opening)}</dd>
+      </dl></Card>}
+      {owner && d.comparison && <p role="status" className={`rounded-xl border p-3 text-xs ${d.comparison.old === d.comparison.current ? 'border-mosque-ink/10 bg-white text-mosque-ink/70' : 'border-amber-200 bg-amber-50 text-amber-950'}`}>Kontroll (Owner): gammal total {fmtSEK(d.comparison.old)} · ny total {fmtSEK(d.comparison.current)}{d.comparison.old === d.comparison.current ? ' · lika' : ` · skillnad ${fmtSEK(d.comparison.current - d.comparison.old)} (manuella eller Swish-betalningar räknas bara i den nya totalen; kör npm run check:totals)`}</p>}
       <p className="text-xs leading-5 text-mosque-ink/60">Hemsidans total kan innehålla en manuell del efter bankavstämning. Registrerade betalningar nedan och i Rapporter redovisas separat. Obetalda löften ingår inte i mottagna pengar.</p>
     </section>
 

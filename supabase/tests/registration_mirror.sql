@@ -6,7 +6,7 @@ declare
     'comms',jsonb_build_object('email',true,'sms',false,'whatsapp',false,'none',false),
     'processingConsentText','p','displayConsentText','d','notificationConsentText','n');
   one jsonb; plan jsonb; one_ref text; plan_ref text; tx transactions; pl pledges; inst uuid;
-  raised0 bigint; legacy_donor uuid; manual uuid; camp uuid;
+  raised0 bigint; legacy_donor uuid; manual uuid; camp uuid; hp0 bigint;
 begin
   select raised_sek into raised0 from campaign_totals where id='main';
   one := register_donation(base || '{"frequency":"onetime","amountSek":1200}');
@@ -49,17 +49,25 @@ begin
   values (pl.campaign_id, 1000, 'bank_transfer', 'awaiting_approval', pl.donor_id, inst, null) returning * into tx;
   update transactions set status = 'confirmed', approved_by = gen_random_uuid() where id = tx.id;
   if (select count(*) from donations where recording_key = tx.id and status = 'confirmed') <> 1 then raise exception 'Instalment not synced'; end if;
+  if (select legacy_id from transactions where id = tx.id) is distinct from (select id from donations where recording_key = tx.id) then raise exception 'Instalment payment not linked to its legacy row'; end if;
   if (select raised_sek from campaign_totals where id='main') <> raised0 + 1000 then raise exception 'Instalment not in total'; end if;
   if (select installments_paid from payment_plans where reference = plan_ref) <> 1 then raise exception 'Plan progress not updated'; end if;
   update transactions set status = 'refunded', refund_reason = 'test' where id = tx.id;
   if (select raised_sek from campaign_totals where id='main') <> raised0 then raise exception 'Instalment refund not reflected'; end if;
 
-  -- Manual entries and manual pledges never touch the legacy tables or the homepage total.
+  -- Manual entries never touch the legacy tables. Since Phase 0 a confirmed manual gift in the
+  -- main collection DOES count toward the homepage total (homepage_totals, from campaign_stats).
   select id into camp from campaigns where slug = 'al-rahma-main';
+  hp0 := (select raised_sek from homepage_totals);
   insert into transactions (campaign_id, amount_sek, method, status, registered_by)
   values (camp, 500, 'cash', 'awaiting_approval', gen_random_uuid()) returning id into manual;
   update transactions set status = 'rejected' where id = manual;
   if (select raised_sek from campaign_totals where id='main') <> raised0 or (select count(*) from donations where amount_sek = 500) <> 0 then raise exception 'Manual entry leaked into legacy'; end if;
+  if (select raised_sek from homepage_totals) <> hp0 then raise exception 'Rejected manual entry counted'; end if;
+  insert into transactions (campaign_id, amount_sek, method, status, registered_by, approved_by)
+  values (camp, 500, 'cash', 'confirmed', gen_random_uuid(), gen_random_uuid());
+  if (select raised_sek from homepage_totals) <> hp0 + 500 then raise exception 'Confirmed manual gift not in homepage total'; end if;
+  if (select raised_sek from campaign_totals where id='main') <> raised0 or (select count(*) from donations where amount_sek = 500) <> 0 then raise exception 'Manual gift leaked into legacy'; end if;
 
   -- Rejecting a mirrored pending gift rejects the legacy gift too.
   one := register_donation(base || '{"frequency":"onetime","amountSek":300}');

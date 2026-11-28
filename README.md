@@ -58,7 +58,21 @@ and account details. Saving uses a service-role-only transaction that verifies
 Owner membership, rejects stale edits and writes the audit entry atomically.
 Legacy payment-setting/QR writes are also restricted to Owner.
 
-The public total is `campaign_totals.raised_sek + opening_raised_sek`.
+The public total is the `homepage_totals` view: confirmed `transactions` in the
+private main collection (`campaign_stats`) **plus** the manual opening balance
+`campaign_totals.opening_raised_sek` ("Ingående saldo (före systemet)", every change
+audited). Manual cash/imported gifts confirmed in the main collection count; gifts in
+other campaigns do not. Legacy `donations` are linked to their transaction through
+`transactions.legacy_id`; confirmed legacy gifts that never had one were backfilled once
+(`source = 'legacy_backfill'`, approved by the non-login record "System – migrering").
+The legacy counter `campaign_totals.raised_sek` is only kept for reconciliation:
+run `npm run check:totals` (needs `NEXT_PUBLIC_SUPABASE_URL` and `SUPABASE_SECRET_KEY`;
+every difference must be 0). The legacy donation/plan edit and CSV-import routes return
+409; record money in Transaktioner and Löften. Apply
+`supabase/migrations/202611280001_totals_single_source.sql` after `setup.sql` (back up
+first; the backfill runs automatically and is safe to repeat).
+
+Previously: `campaign_totals.raised_sek + opening_raised_sek`.
 Entering a displayed total adjusts only the manual opening balance. Future
 confirmed legacy/public donations add to it; corrections, rejection and deletion
 remove their contribution. The manual total does not create transactions in
