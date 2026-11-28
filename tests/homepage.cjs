@@ -60,9 +60,9 @@ assert.ok(!zero.includes('min-w-[10px]'));
   assert.equal((await forbidden.PUT(request(valid))).status,403);
   assert.equal(writes,2);
   const publicRoute=load('app/api/public/progress/route.ts',{
-    '@/lib/supabase/server':{supabaseAdmin:()=>({from:()=>({select:()=>({eq:()=>({single:async()=>({data:{raised_sek:1000,opening_raised_sek:24000,goal_sek:100000,secret:'PRIVATE'}})})})})})}
+    '@/lib/supabase/server':{supabaseAdmin:()=>({from:table=>{assert.equal(table,'homepage_totals');return{select:()=>({single:async()=>({data:{raised_sek:25000,goal_sek:100000,updated_at:null,secret:'PRIVATE'}})})};}})}
   });
   const response=await publicRoute.GET();
-  assert.deepEqual(await response.json(),{raised:25000,goal:100000});
+  assert.deepEqual(await response.json(),{raised:25000,goal:100000,updatedAt:null});
   console.log('Homepage: editable total, percentage edge cases, validation, Owner authorization, stale edits and public response passed.');
 })().catch(e=>{console.error(e);process.exitCode=1;});
