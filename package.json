@@ -8,7 +8,8 @@
     "start": "next start",
     "lint": "next lint",
     "test": "node tests/run.cjs",
-    "test:homepage-ui": "node scripts/homepage-smoke.cjs"
+    "test:homepage-ui": "node scripts/homepage-smoke.cjs",
+    "check:totals": "node scripts/check-totals.cjs"
   },
   "dependencies": {
     "@supabase/ssr": "^0.12.7",
