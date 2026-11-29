@@ -5,7 +5,7 @@ function load(file,mocks){const mod={exports:{}};const code=ts.transpileModule(f
 (async()=>{
  const db=new PGlite();try{
  await db.exec("create role anon; create role authenticated; create role service_role; create schema auth; create table auth.users(id uuid primary key); create function auth.uid() returns uuid language sql as 'select null::uuid'; create schema storage; create table storage.buckets(id text primary key, name text, public boolean); create publication supabase_realtime;");
- await db.exec(fs.readFileSync('supabase/setup.sql','utf8').replace(/create extension if not exists "pgcrypto";/i,''));
+ await require('../scripts/apply-sql.cjs').applySchema(db);
  const A='aaaaaaaa-1111-4111-8111-111111111111',B='bbbbbbbb-2222-4222-8222-222222222222';
  await db.query("insert into auth.users values ($1),($2)",[A,B]);await db.query("insert into admins(user_id,role) values ($1,'owner'),($2,'owner')",[A,B]);
  let actor={id:A,name:'Fixture Admin'};const client=fixtureClient(db);

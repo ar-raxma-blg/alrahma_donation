@@ -10,6 +10,7 @@
     "test": "node tests/run.cjs",
     "test:homepage-ui": "node scripts/homepage-smoke.cjs",
     "swish:ping": "node scripts/swish-mss-ping.cjs"
+    "check:totals": "node scripts/check-totals.cjs"
   },
   "dependencies": {
     "@supabase/ssr": "^0.12.7",

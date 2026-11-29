@@ -1,7 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getAdminUser, requireAdmin } from '@/lib/auth';
 import { supabaseAdmin } from '@/lib/supabase/server';
-import { publicRaised } from '@/lib/homepage';
 import { homepageSchema } from '@/lib/homepage-settings';
 import { revalidatePath } from 'next/cache';
 
@@ -10,13 +9,14 @@ export async function GET(req: NextRequest) {
   const guard = await requireAdmin(req, 'owner');
   if (guard) return guard;
   const db = supabaseAdmin();
-  const [settings, totals, capabilities] = await Promise.all([
+  const [settings, totals, shown, capabilities] = await Promise.all([
     db.from('campaign_settings').select(fields).eq('id', 'main').single(),
-    db.from('campaign_totals').select('*').eq('id', 'main').single(),
+    db.from('campaign_totals').select('goal_sek, opening_raised_sek, updated_at').eq('id', 'main').single(),
+    db.from('homepage_totals').select('confirmed_sek, raised_sek').single(),
     db.rpc('homepage_qr_uploads_ready')
   ]);
-  if (settings.error || totals.error) return NextResponse.json({ error: 'Kunde inte läsa hemsidans inställningar.' }, { status: 503 });
-  return NextResponse.json({ settings: settings.data, totals: { ...totals.data, displayed_raised_sek: publicRaised(totals.data) }, ready: 'opening_raised_sek' in totals.data, qrReady: !capabilities.error && capabilities.data === true }, { headers: { 'Cache-Control': 'no-store' } });
+  if (settings.error || totals.error || shown.error) return NextResponse.json({ error: 'Kunde inte läsa hemsidans inställningar.' }, { status: 503 });
+  return NextResponse.json({ settings: settings.data, totals: { ...totals.data, raised_sek: Number(shown.data.confirmed_sek), displayed_raised_sek: Number(shown.data.raised_sek) }, ready: 'opening_raised_sek' in totals.data, qrReady: !capabilities.error && capabilities.data === true }, { headers: { 'Cache-Control': 'no-store' } });
 }
 
 export async function PUT(req: NextRequest) {

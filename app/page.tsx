@@ -5,7 +5,6 @@ import { PublicDonation } from '@/lib/types';
 import { cleanInviteCode } from '@/lib/invites';
 import TrackerClient from './TrackerClient';
 import { supabaseAdmin } from '@/lib/supabase/server';
-import { publicRaised } from '@/lib/homepage';
 import { resolveController } from '@/lib/privacy-policy';
 import TranslationProvider from '@/components/TranslationProvider';
 import { getTranslationOverrides } from '@/lib/translations-server';
@@ -47,7 +46,7 @@ export default async function TrackerPage({ searchParams: searchParamsPromise }:
   );
 
   const [{ data: totals }, { data: donations }, { data: settings }, overrides] = await Promise.all([
-    supabase.from('campaign_totals').select('*').eq('id', 'main').single(),
+    supabase.from('homepage_totals').select('*').single(),
     supabase
       .from('public_donations')
       .select('*')
@@ -93,7 +92,7 @@ export default async function TrackerPage({ searchParams: searchParamsPromise }:
     <TrackerClient
       qrCodes={qrCodes}
       goal={Number(totals?.goal_sek ?? 0)}
-      raised={demo ? 3250000 : publicRaised(totals)}
+      raised={demo ? 3250000 : Number(totals?.raised_sek ?? 0)}
       updatedAt={demo ? null : totals?.updated_at ?? null}
       refreshProgress={!demo}
       initialDonations={demo ? demoDonations() : donations ?? []}

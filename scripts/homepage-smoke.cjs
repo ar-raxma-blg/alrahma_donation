@@ -28,7 +28,7 @@ function run(args, env) {
 (async()=>{
   const db=new PGlite();
   await db.exec("create role anon; create role authenticated; create role service_role; create schema auth; create table auth.users(id uuid primary key); create function auth.uid() returns uuid language sql as 'select null::uuid'; create schema storage; create table storage.buckets(id text primary key, name text, public boolean); create publication supabase_realtime;");
-  await db.exec(fs.readFileSync('supabase/setup.sql','utf8').replace(/create extension if not exists "pgcrypto";/i,''));
+  await require('./apply-sql.cjs').applySchema(db);
   await db.query('insert into auth.users(id) values($1)',[owner]);
   await db.query("insert into admins(user_id,full_name,role) values($1,'Fixture Owner','owner')",[owner]);
   await db.query('insert into auth.users(id) values($1)',[secondOwner]);
