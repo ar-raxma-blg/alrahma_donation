@@ -9,6 +9,7 @@
     "lint": "next lint",
     "test": "node tests/run.cjs",
     "test:homepage-ui": "node scripts/homepage-smoke.cjs",
+    "swish:ping": "node scripts/swish-mss-ping.cjs",
     "check:totals": "node scripts/check-totals.cjs"
   },
   "dependencies": {
@@ -20,6 +21,7 @@
     "qrcode": "^1.5.4",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
+    "undici": "^7.30.2",
     "zod": "^4.6.7"
   },
   "devDependencies": {

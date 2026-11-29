@@ -10,3 +10,9 @@ out
 next-env.d.ts
 .DS_Store
 .vercel
+
+# Swish certificates and keys must never be committed
+*.pem
+*.key
+*.p12
+certs/
