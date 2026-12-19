@@ -190,6 +190,7 @@ export default function RegisterForm({ lang, transparencyFiles, inviteCode = nul
             </label>
           </div>
         )}
+        {frequency === 'monthly' && <p className="mt-2 text-sm text-mosque-muted">{text.customMonths}</p>}
         {frequency === 'monthly' && <p className="mt-2 text-base text-mosque-mint">{text.planTotal}</p>}
       </div>
 

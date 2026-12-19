@@ -12,6 +12,7 @@ export const formText: Record<Lang, Record<string, string>> = {
     reference: 'Payment reference', failed: 'Could not register your pledge. Please try again.',
     unavailable: 'Registration is temporarily unavailable. Please try again later.',
     invalid: 'Check your details. Use a whole SEK amount and provide a phone number for SMS or WhatsApp.',
+    customMonths: 'Or enter your own number of months (1–60).',
     planTotal: 'For a monthly plan, enter the total pledge. It must divide evenly over the selected months.',
     phoneRequired: 'Phone is required for SMS or WhatsApp.', none: 'No notifications'
   },
@@ -24,6 +25,7 @@ export const formText: Record<Lang, Record<string, string>> = {
     reference: 'Betalningsreferens', failed: 'Registreringen misslyckades. Försök igen.',
     unavailable: 'Registreringen är tillfälligt otillgänglig. Försök igen senare.',
     invalid: 'Kontrollera uppgifterna. Ange hela kronor och telefonnummer för SMS eller WhatsApp.',
+    customMonths: 'Eller skriv in eget antal månader (1–60).',
     planTotal: 'Ange hela löftesbeloppet för en månadsplan. Det ska kunna delas jämnt över valda månader.',
     phoneRequired: 'Telefonnummer krävs för SMS eller WhatsApp.', none: 'Inga meddelanden'
   },
@@ -36,6 +38,7 @@ export const formText: Record<Lang, Record<string, string>> = {
     reference: 'مرجع الدفع', failed: 'تعذر تسجيل التعهد. حاول مرة أخرى.',
     unavailable: 'التسجيل غير متاح مؤقتًا. حاول لاحقًا.',
     invalid: 'تحقق من البيانات. أدخل مبلغًا صحيحًا بالكرونة ورقم هاتف للرسائل أو واتساب.',
+    customMonths: 'أو اكتب عدد الأشهر الذي تريده (من 1 إلى 60).',
     planTotal: 'للخطة الشهرية أدخل إجمالي التعهد. يجب أن يقسم بالتساوي على عدد الأشهر المختار.',
     phoneRequired: 'رقم الهاتف مطلوب للرسائل أو واتساب.', none: 'دون إشعارات'
   }
