@@ -33,7 +33,7 @@ create table if not exists payment_plans (
   donor_id uuid references donors(id) on delete set null,
   display_name text not null,
   total_amount_sek integer not null check (total_amount_sek > 0),
-  months integer not null check (months in (2,6,12)),
+  months integer not null check (months between 1 and 60),
   amount_per_month_sek integer generated always as (total_amount_sek / months) stored,
   installments_paid integer not null default 0,
   status text not null default 'active' check (status in ('active','completed','cancelled')),
@@ -237,7 +237,7 @@ begin
     raise exception 'Invalid registration';
   end if;
   if payload->>'frequency' = 'monthly' and (
-     (payload->>'months')::integer not in (2,6,12)
+     (payload->>'months')::integer not between 1 and 60
      or (payload->>'amountSek')::integer % (payload->>'months')::integer <> 0) then
     raise exception 'Plan total must divide evenly by its number of months';
   end if;
@@ -330,7 +330,7 @@ begin
     raise exception 'Invalid registration';
   end if;
   if payload->>'frequency' = 'monthly' and (
-     (payload->>'months')::integer not in (2,6,12)
+     (payload->>'months')::integer not between 1 and 60
      or (payload->>'amountSek')::integer % (payload->>'months')::integer <> 0) then
     raise exception 'Plan total must divide evenly by its number of months';
   end if;
@@ -1318,7 +1318,7 @@ begin
     raise exception 'Invalid registration';
   end if;
   if payload->>'frequency' = 'monthly' and (
-     (payload->>'months')::integer not in (2,6,12)
+     (payload->>'months')::integer not between 1 and 60
      or (payload->>'amountSek')::integer % (payload->>'months')::integer <> 0) then
     raise exception 'Plan total must divide evenly by its number of months';
   end if;

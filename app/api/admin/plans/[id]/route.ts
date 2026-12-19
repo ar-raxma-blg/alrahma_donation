@@ -23,7 +23,7 @@ export async function PUT(req: NextRequest, { params: paramsPromise }: { params:
   if (guard) return guard;
 
   const { displayName, totalAmountSek, months } = await req.json();
-  if (typeof displayName !== 'string' || !displayName.trim() || !Number.isInteger(totalAmountSek) || totalAmountSek < 1 || totalAmountSek > 10000000 || ![2,6,12].includes(months) || totalAmountSek % months !== 0) return NextResponse.json({ error: 'Ange ett namn och ett helt belopp som delas jämnt över valda månader.' }, { status: 400 });
+  if (typeof displayName !== 'string' || !displayName.trim() || !Number.isInteger(totalAmountSek) || totalAmountSek < 1 || totalAmountSek > 10000000 || !Number.isInteger(months) || months < 1 || months > 60 || totalAmountSek % months !== 0) return NextResponse.json({ error: 'Ange ett namn och ett helt belopp som delas jämnt över valda månader.' }, { status: 400 });
   const supabase = supabaseAdmin();
   const { data, error } = await supabase
     .from('payment_plans')

@@ -41,7 +41,7 @@ export interface PaymentPlan {
   donor_id: string | null;
   display_name: string;
   total_amount_sek: number;
-  months: 2 | 6 | 12;
+  months: number;
   amount_per_month_sek: number;
   installments_paid: number;
   first_due_on?: string | null;

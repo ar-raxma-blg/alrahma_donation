@@ -16,7 +16,9 @@ export default function RegisterForm({ lang, transparencyFiles, inviteCode = nul
   const [phone, setPhone] = useState('');
   const [amount, setAmount] = useState('');
   const [frequency, setFrequency] = useState<'onetime' | 'monthly'>('onetime');
-  const [months, setMonths] = useState<2 | 6 | 12>(6);
+  const [months, setMonths] = useState<number>(6);
+  const [customMonths, setCustomMonths] = useState('');
+  const [isCustomMonths, setIsCustomMonths] = useState(false);
   const [comms, setComms] = useState<Record<CommPref, boolean>>({
     email: false,
     sms: false,
@@ -158,18 +160,34 @@ export default function RegisterForm({ lang, transparencyFiles, inviteCode = nul
         </div>
         {frequency === 'monthly' && (
           <div className="mt-2.5 flex flex-wrap gap-2">
-            {([2, 6, 12] as const).map((m) => (
+            {([2, 6, 10, 12] as const).map((m) => (
               <button
                 type="button"
                 key={m}
-                onClick={() => setMonths(m)}
+                onClick={() => { setMonths(m); setIsCustomMonths(false); setCustomMonths(''); }}
                 className={`rounded-lg border border-white/15 px-3.5 py-2 text-base font-semibold ${
-                  months === m ? 'bg-mosque-mint/25 text-mosque-cream' : 'bg-transparent text-mosque-muted'
+                  !isCustomMonths && months === m ? 'bg-mosque-mint/25 text-mosque-cream' : 'bg-transparent text-mosque-muted'
                 }`}
               >
                 {m} mo
               </button>
             ))}
+            <label className={`flex items-center gap-2 rounded-lg border border-white/15 px-3.5 py-2 text-base font-semibold ${isCustomMonths ? 'bg-mosque-mint/25 text-mosque-cream' : 'text-mosque-muted'}`}>
+              <input
+                type="number" inputMode="numeric" min={1} max={60} step={1}
+                value={customMonths} placeholder="…"
+                aria-label="Custom number of months"
+                onFocus={() => { if (customMonths) setIsCustomMonths(true); }}
+                onChange={(e) => {
+                  const v = e.target.value.replace(/\D/g, '').slice(0, 2);
+                  setCustomMonths(v);
+                  setIsCustomMonths(v !== '');
+                  if (v !== '') setMonths(Number(v));
+                }}
+                className="w-16 rounded bg-mosque-deep px-2 py-1 text-mosque-cream"
+              />
+              mo
+            </label>
           </div>
         )}
         {frequency === 'monthly' && <p className="mt-2 text-base text-mosque-mint">{text.planTotal}</p>}
