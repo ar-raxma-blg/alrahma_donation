@@ -46,6 +46,7 @@ export default function AdminNav({ groups, userName }: { groups: NavGroup[]; use
 
   const logout = async () => {
     await supabaseBrowser.auth.signOut();
+    try { localStorage.removeItem('admin:lastActivity'); } catch { /* ignore */ }
     window.location.href = '/admin/login';
   };
 

@@ -5,6 +5,7 @@ import { supabaseBrowser } from '@/lib/supabase/client';
 export default function NotAdmin({ email }: { email: string }) {
   const logout = async () => {
     await supabaseBrowser.auth.signOut();
+    try { localStorage.removeItem('admin:lastActivity'); } catch { /* ignore */ }
     window.location.href = '/admin/login';
   };
   return (

@@ -38,6 +38,7 @@ export default function IdleLogout() {
       try {
         await supabaseBrowser.auth.signOut();
       } finally {
+        try { localStorage.removeItem(STORAGE_KEY); } catch { /* ignore */ }
         window.location.href = '/admin/login?reason=idle';
       }
     };

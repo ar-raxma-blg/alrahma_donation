@@ -14,6 +14,7 @@ export default function AdminLogin() {
   const router = useRouter();
 
   useEffect(() => {
+    try { localStorage.removeItem('admin:lastActivity'); } catch { /* ignore */ }
     if (new URLSearchParams(window.location.search).get('reason') === 'idle') {
       setError('Du loggades ut automatiskt efter 15 minuters inaktivitet. Logga in igen.');
     }
@@ -29,6 +30,7 @@ export default function AdminLogin() {
       if (error) { setError(error.message); return; }
       const response = await fetch('/api/admin/donors');
       if (!response.ok) { setError('Kontot saknar adminåtkomst eller sessionen kunde inte verifieras.'); return; }
+      try { localStorage.setItem('admin:lastActivity', String(Date.now())); } catch { /* ignore */ }
       router.replace('/admin');
       router.refresh();
     } catch { setError('Kunde inte ansluta. Försök igen.'); }
