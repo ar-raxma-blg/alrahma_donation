@@ -4,6 +4,7 @@ import { supabaseAdmin } from '@/lib/supabase/server';
 import { swishEnabled, SwishConfigError } from '@/lib/swish/config';
 import { getSwishClient } from '@/lib/swish/client';
 import { donateSchema, fetchSwishQr, startDonation } from '@/lib/swish/donate';
+import { createHmac } from 'node:crypto';
 import { createRateLimiter, isSameOrigin, isSessionId, newSessionId, SESSION_COOKIE, SESSION_COOKIE_OPTIONS, verifyTurnstile } from '@/lib/swish/guards';
 
 export const runtime = 'nodejs';
@@ -48,7 +49,27 @@ export async function POST(req: NextRequest) {
     swish: client,
     fetchQr: token => fetchSwishQr(token, client.config.env),
     config: client.config,
-    siteUrl: siteUrl ?? client.config.callbackBaseUrl
+    siteUrl: siteUrl ?? client.config.callbackBaseUrl,
+    commerce: {
+      enabled: async () => {
+        const { data } = await db.from('campaign_settings').select('swish_commerce_enabled').eq('id', 'main').maybeSingle();
+        return data?.swish_commerce_enabled === true;
+      },
+      homepageCampaignId: async () => {
+        // Created lazily elsewhere too; a trigger sets accepts_donations=true, listed=false for this slug.
+        await db.from('campaigns').upsert({ slug: 'al-rahma-main', title: 'Al-Rahmas huvudinsamling', goal_sek: 1, fund_type: 'building', status: 'draft', pledges_count_public: false }, { onConflict: 'slug', ignoreDuplicates: true });
+        const { data } = await db.from('campaigns').select('id').eq('slug', 'al-rahma-main').maybeSingle();
+        return (data?.id as string | undefined) ?? null;
+      },
+      // Keyed hash: an 11-digit number is trivially brute-forced with a plain sha256.
+      hashPhone: phone => createHmac('sha256', `payer-phone:${client.config.callbackPathToken}`).update(phone).digest('hex'),
+      recentAttempts: async hash => {
+        const { data } = await db.rpc('swish_phone_attempts', { p_hash: hash });
+        return Number(data ?? 0);
+      },
+      allowTestAlias: client.config.env === 'test',
+      markPayer: async (id, hash) => { await db.from('transactions').update({ payer_phone_hash: hash }).eq('id', id); }
+    }
   }, input, session);
 
   const res = NextResponse.json(result.body, { status: result.status });

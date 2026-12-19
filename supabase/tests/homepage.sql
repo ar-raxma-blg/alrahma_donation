@@ -52,6 +52,24 @@ begin
   select * into t from campaign_totals where id='main';
   perform save_homepage_settings(payment || '{"swish_qr_url":"","paypal_qr_url":""}'::jsonb,100000,25000,s.updated_at,t.updated_at,owner_id,'Fixture Owner');
   if (select swish_qr_url || paypal_qr_url from campaign_settings where id='main') <> '' then raise exception 'QR removal not published'; end if;
+  -- Swish Handel toggle: off by default, owner-only, audited with before/after, only when it changes.
+  select * into s from campaign_settings where id='main';
+  select * into t from campaign_totals where id='main';
+  if s.swish_commerce_enabled then raise exception 'Swish Handel must default to off'; end if;
+  begin
+    perform save_homepage_settings(payment || '{"swish_commerce_enabled":true}'::jsonb,100000,25000,s.updated_at,t.updated_at,non_owner,'Fixture Admin');
+    raise exception 'Non-owner enabled Swish Handel';
+  exception when insufficient_privilege then null; end;
+  if (select swish_commerce_enabled from campaign_settings where id='main') then raise exception 'Toggle changed by non-owner'; end if;
+  perform save_homepage_settings(payment || '{"swish_commerce_enabled":true}'::jsonb,100000,25000,s.updated_at,t.updated_at,owner_id,'Fixture Owner');
+  if not (select swish_commerce_enabled from campaign_settings where id='main') then raise exception 'Swish Handel not saved'; end if;
+  if not exists(select 1 from audit_log where action='homepage.swish_commerce' and user_id=owner_id
+     and changes->'swish_commerce_enabled'->>'from'='false' and changes->'swish_commerce_enabled'->>'to'='true') then raise exception 'Swish Handel audit missing'; end if;
+  select * into s from campaign_settings where id='main';
+  select * into t from campaign_totals where id='main';
+  perform save_homepage_settings(payment,100000,25000,s.updated_at,t.updated_at,owner_id,'Fixture Owner');
+  if not (select swish_commerce_enabled from campaign_settings where id='main') then raise exception 'Omitted toggle must keep its value'; end if;
+  if (select count(*) from audit_log where action='homepage.swish_commerce') <> 1 then raise exception 'Unchanged toggle must not be audited'; end if;
   if has_function_privilege('anon','save_homepage_settings(jsonb,integer,bigint,timestamptz,timestamptz,uuid,text)','execute') or has_function_privilege('authenticated','save_homepage_settings(jsonb,integer,bigint,timestamptz,timestamptz,uuid,text)','execute') then raise exception 'Public may edit homepage'; end if;
 end; $$;
 ROLLBACK;

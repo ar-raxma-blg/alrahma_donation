@@ -1,6 +1,7 @@
 import { Lang } from '@/lib/types';
 import { useT } from '@/components/TranslationProvider';
 import CopyButton from './CopyButton';
+import SwishCommerceForm, { CommerceConfig } from './SwishCommerceForm';
 
 export interface QrCode {
   kind: 'swish' | 'paypal' | 'card' | 'bank';
@@ -12,6 +13,8 @@ export interface QrCode {
   href?: string;
   // bank only: [i18n label key, value] pairs, already filtered for non-empty
   rows?: [string, string][];
+  // Swish Handel: a payment form replaces the QR image, number and Copy button.
+  commerce?: CommerceConfig;
 }
 
 export const CARD = 'min-w-0 rounded-3xl border border-white/10 bg-gradient-to-b from-white/[0.06] to-white/[0.02] shadow-xl shadow-black/20';
@@ -48,7 +51,7 @@ export default function PaymentQR({
           return (
             <div key={c.kind} className="flex min-w-0 flex-col items-center rounded-2xl border border-white/10 bg-black/20 p-4 text-center">
               <h3 className="mb-3 text-base font-bold uppercase tracking-widest text-mosque-goldLight">{title}</h3>
-              {c.imageUrl ? (
+              {c.commerce ? <SwishCommerceForm config={c.commerce} /> : c.imageUrl ? (
                 <div className="aspect-square w-full max-w-[10.5rem] rounded-xl bg-white p-2">
                   {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img src={c.imageUrl} alt={qrAlt} width={168} height={168} loading="lazy" className="h-full w-full object-contain" />
@@ -61,7 +64,7 @@ export default function PaymentQR({
                   aria-label={qrAlt}
                 />
               )}
-              {c.href && (
+              {!c.commerce && c.href && (
                 <a
                   href={c.href}
                   target="_blank"
@@ -71,8 +74,8 @@ export default function PaymentQR({
                   {t(lang, openKey)}
                 </a>
               )}
-              <div className="mt-3 text-base text-mosque-muted">{t(lang, hintKey[c.kind])}</div>
-              {c.detail && (
+              {!c.commerce && <div className="mt-3 text-base text-mosque-muted">{t(lang, hintKey[c.kind])}</div>}
+              {!c.commerce && c.detail && (
                 <div className="mt-3 flex w-full max-w-full items-center justify-between gap-2 rounded-lg border border-white/10 bg-black/30 px-3 py-2.5">
                   <span className={`min-w-0 flex-1 font-mono font-extrabold text-white ${c.kind === 'swish' ? 'whitespace-nowrap text-base tracking-normal' : 'break-all text-sm leading-6'}`} dir="ltr">{c.detail}</span>
                   <CopyButton value={c.detail} label={t(lang, 'copy')} doneLabel={t(lang, 'copied')} name={c.kind === 'swish' ? t(lang, 'swishNumber') : title} />
