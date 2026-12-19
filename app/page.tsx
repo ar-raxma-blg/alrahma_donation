@@ -8,7 +8,7 @@ import { supabaseAdmin } from '@/lib/supabase/server';
 import { resolveController } from '@/lib/privacy-policy';
 import TranslationProvider from '@/components/TranslationProvider';
 import { getTranslationOverrides } from '@/lib/translations-server';
-import { swishEnabled } from '@/lib/swish/config';
+import { swishCommerceReadiness, swishHandelPreview } from '@/lib/swish/readiness';
 
 export const revalidate = 0; 
 
@@ -75,14 +75,16 @@ export default async function TrackerPage({ searchParams: searchParamsPromise }:
   const showQr = settings?.show_qr_codes !== false;
   // Swish Handel needs BOTH the database toggle and the environment flag. When active, the Swish number
   // (a 123- Commerce number) and the static QR are never put into the page.
-  const swishCommerce = settings?.swish_commerce_enabled === true && swishEnabled();
+  // Not ready but SWISH_HANDEL_PREVIEW=true: the form is shown as a layout preview that cannot pay.
+  const commerceReady = swishCommerceReadiness().ready;
+  const swishCommerce = settings?.swish_commerce_enabled === true && (commerceReady || swishHandelPreview());
   const commerceCampaign = swishCommerce
     ? (await supabaseAdmin().from('campaigns').select('id').eq('slug', 'al-rahma-main').maybeSingle()).data
     : null;
   const showBank = settings?.show_bank_transfer !== false;
   const qrCodes = {
     swish: swishCommerce
-      ? { kind: 'swish' as const, commerce: { campaignId: (commerceCampaign?.id as string | undefined) ?? null, turnstileSiteKey: process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY || undefined, testMode: process.env.SWISH_ENV === 'test' } }
+      ? { kind: 'swish' as const, commerce: { campaignId: (commerceCampaign?.id as string | undefined) ?? null, turnstileSiteKey: process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY || undefined, testMode: process.env.SWISH_ENV === 'test', preview: !commerceReady } }
       : !showQr ? undefined : swish || settings?.swish_qr_url ? { kind: 'swish' as const, svg: swish ? await qrSvg(swish) : undefined, imageUrl: settings?.swish_qr_url || undefined, detail: settings?.swish_number || undefined } : undefined,
     // PayPal only uses its own configured link/image; never reuse Swish here.
     paypal: !showQr ? undefined : settings?.paypal_qr_url

@@ -11,7 +11,7 @@ const GIVE_UP_MS = 190_000; // Swish requests expire after about 3 minutes
 
 declare global { interface Window { turnstile?: { render(el: HTMLElement, o: Record<string, unknown>): string; reset(id?: string): void; remove(id?: string): void } } }
 
-export interface CommerceConfig { campaignId: string | null; turnstileSiteKey?: string; testMode: boolean }
+export interface CommerceConfig { campaignId: string | null; turnstileSiteKey?: string; testMode: boolean; /** Layout preview: shown, but cannot pay. */ preview?: boolean }
 
 const inputCls = 'mt-1 block w-full rounded-xl border border-white/15 bg-black/30 px-3 py-3 text-base text-white placeholder:text-white/40 focus:border-mosque-goldLight focus:outline-none';
 
@@ -34,7 +34,7 @@ export default function SwishCommerceForm({ config }: { config: CommerceConfig }
 
   useEffect(() => {
     const key = config.turnstileSiteKey;
-    if (!key) return;
+    if (!key || config.preview) return;
     const render = () => { if (widget.current && window.turnstile && !widgetId.current) widgetId.current = window.turnstile.render(widget.current, { sitekey: key, callback: (t: string) => setToken(t), 'expired-callback': () => setToken('') }); };
     if (window.turnstile) render();
     else {
@@ -61,6 +61,7 @@ export default function SwishCommerceForm({ config }: { config: CommerceConfig }
   }
 
   async function start(mode: 'phone' | 'app') {
+    if (config.preview) return;
     const next: typeof errors = {};
     const amountMsg = amountError(amount);
     if (amountMsg) next.amount = amountMsg;
@@ -129,12 +130,13 @@ export default function SwishCommerceForm({ config }: { config: CommerceConfig }
         <input value={name} maxLength={40} autoComplete="given-name" onChange={e => setName(e.target.value)} className={inputCls} />
       </label>
       <label className="mt-2 flex items-center gap-2 text-sm"><input type="checkbox" checked={showName} onChange={e => setShowName(e.target.checked)} className="h-4 w-4" /> Visa mitt förnamn på sidan</label>
-      {config.turnstileSiteKey && <div ref={widget} className="mt-3 flex justify-center" />}
+      {config.preview && <p role="status" className="mt-3 rounded-xl bg-white/10 p-3 text-center text-sm">Förhandsvisning: betalning med Swish är inte aktiverad ännu.</p>}
+      {config.turnstileSiteKey && !config.preview && <div ref={widget} className="mt-3 flex justify-center" />}
       {errors.form && <p role="alert" className="mt-3 text-sm text-red-300">{errors.form}</p>}
-      <button type="submit" disabled={busy} className="mt-4 inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-full bg-white px-5 py-3 text-base font-extrabold text-[#1a1a1a] shadow hover:brightness-95 disabled:opacity-70">
+      <button type="submit" disabled={busy || config.preview} className="mt-4 inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-full bg-white px-5 py-3 text-base font-extrabold text-[#1a1a1a] shadow hover:brightness-95 disabled:opacity-70">
         {busy && <Spinner small />}Betala med Swish
       </button>
-      {isPhone && <button type="button" disabled={busy} onClick={() => void start('app')} className="mt-3 block w-full text-center text-sm font-bold text-mosque-goldLight underline">Swisha från den här telefonen</button>}
+      {isPhone && !config.preview && <button type="button" disabled={busy} onClick={() => void start('app')} className="mt-3 block w-full text-center text-sm font-bold text-mosque-goldLight underline">Swisha från den här telefonen</button>}
     </form>
   );
 }

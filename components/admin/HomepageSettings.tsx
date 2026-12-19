@@ -7,7 +7,7 @@ import { campaignProgress } from '@/lib/homepage';
 import QrImageUpload from './QrImageUpload';
 
 type Fields = { swish_number: string; paypal_link: string; card_link: string; bankgiro: string; plusgiro: string; iban: string; bic: string; account_holder: string; bank_name: string; account_number: string; swish_qr_url: string; paypal_qr_url: string; show_qr_codes: boolean; show_bank_transfer: boolean; swish_commerce_enabled: boolean };
-type Snapshot = { settings: Fields & { updated_at: string }; totals: { goal_sek: number; raised_sek: number; opening_raised_sek: number; displayed_raised_sek: number; updated_at: string }; ready: boolean; qrReady: boolean; swishCommerceReady: boolean };
+type Snapshot = { settings: Fields & { updated_at: string }; totals: { goal_sek: number; raised_sek: number; opening_raised_sek: number; displayed_raised_sek: number; updated_at: string }; ready: boolean; qrReady: boolean; swishCommerceReady: boolean; swishCommercePreview?: boolean };
 const money = (value: number) => new Intl.NumberFormat('sv-SE', { style: 'currency', currency: 'SEK', maximumFractionDigits: 0 }).format(value);
 
 export default function HomepageSettings() {
@@ -77,6 +77,7 @@ export default function HomepageSettings() {
                 <span className="mt-1 block text-xs leading-5 text-mosque-ink/60">Givare anger valfritt belopp och sitt mobilnummer och betalar direkt med &quot;Betala med Swish&quot;. Ersätter Swish-QR-koden på hemsidan. Betalningen bekräftas automatiskt och syns direkt i totalen.</span>
               </span>
             </label>
+            {snapshot.swishCommercePreview && <p role="status" className="mt-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">Förhandsläge: formuläret visas på hemsidan men kan inte ta emot betalningar förrän Swish är konfigurerat.</p>}
             {!snapshot.swishCommerceReady && <p role="status" className="mt-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">Swish Handel är inte konfigurerat för den här sajten (certifikat/avtal saknas). Kontakta utvecklaren.</p>}
           </Card>
           <Card><h2 className="text-lg font-extrabold">Direct Bank Transfer</h2>{toggle('show_bank_transfer', 'Visa banköverföring')}<p className="mt-1 text-sm text-mosque-ink/60">Lämna uppgifter tomma tills bankkontot är klart. Bara ifyllda rader visas för givare.</p><div className="mt-4 grid gap-4 sm:grid-cols-2">{inputField('account_holder', 'Kontoinnehavare')}{inputField('bank_name', 'Banknamn')}{inputField('account_number', 'Kontonummer / clearingnummer')}{inputField('bankgiro', 'Bankgiro')}{inputField('plusgiro', 'Plusgiro')}{inputField('iban', 'IBAN')}{inputField('bic', 'BIC / SWIFT')}</div></Card>
