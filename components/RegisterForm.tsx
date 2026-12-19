@@ -172,9 +172,11 @@ export default function RegisterForm({ lang, transparencyFiles, inviteCode = nul
                 {m} mo
               </button>
             ))}
-            <label className={`flex items-center gap-2 rounded-lg border border-white/15 px-3.5 py-2 text-base font-semibold ${isCustomMonths ? 'bg-mosque-mint/25 text-mosque-cream' : 'text-mosque-muted'}`}>
+            <label className={`flex flex-col gap-1 rounded-lg border border-white/15 px-3.5 py-2 text-base font-semibold ${isCustomMonths ? 'bg-mosque-mint/25 text-mosque-cream' : 'text-mosque-muted'}`}>
+              <span className="text-xs font-normal">{text.customMonths}</span>
+              <span className="flex items-center gap-2">
               <input
-                type="number" inputMode="numeric" min={1} max={60} step={1}
+                type="number" inputMode="numeric" min={1} max={12} step={1}
                 value={customMonths} placeholder="…"
                 aria-label="Custom number of months"
                 onFocus={() => { if (customMonths) setIsCustomMonths(true); }}
@@ -187,10 +189,10 @@ export default function RegisterForm({ lang, transparencyFiles, inviteCode = nul
                 className="w-16 rounded bg-mosque-deep px-2 py-1 text-mosque-cream"
               />
               mo
+              </span>
             </label>
           </div>
         )}
-        {frequency === 'monthly' && <p className="mt-2 text-sm text-mosque-muted">{text.customMonths}</p>}
         {frequency === 'monthly' && <p className="mt-2 text-base text-mosque-mint">{text.planTotal}</p>}
       </div>
 

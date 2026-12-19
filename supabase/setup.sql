@@ -33,7 +33,7 @@ create table if not exists payment_plans (
   donor_id uuid references donors(id) on delete set null,
   display_name text not null,
   total_amount_sek integer not null check (total_amount_sek > 0),
-  months integer not null check (months between 1 and 60),
+  months integer not null check (months between 1 and 12),
   amount_per_month_sek integer generated always as (total_amount_sek / months) stored,
   installments_paid integer not null default 0,
   status text not null default 'active' check (status in ('active','completed','cancelled')),
@@ -237,7 +237,7 @@ begin
     raise exception 'Invalid registration';
   end if;
   if payload->>'frequency' = 'monthly' and (
-     (payload->>'months')::integer not between 1 and 60
+     (payload->>'months')::integer not between 1 and 12
      or (payload->>'amountSek')::integer % (payload->>'months')::integer <> 0) then
     raise exception 'Plan total must divide evenly by its number of months';
   end if;
@@ -330,7 +330,7 @@ begin
     raise exception 'Invalid registration';
   end if;
   if payload->>'frequency' = 'monthly' and (
-     (payload->>'months')::integer not between 1 and 60
+     (payload->>'months')::integer not between 1 and 12
      or (payload->>'amountSek')::integer % (payload->>'months')::integer <> 0) then
     raise exception 'Plan total must divide evenly by its number of months';
   end if;
@@ -1126,7 +1126,7 @@ grant execute on function public.homepage_qr_uploads_ready() to service_role;
 create table if not exists public.translation_overrides (
   lang text not null check (lang in ('en','sv','ar')),
   key text not null check (char_length(key) between 1 and 80),
-  value text not null check (char_length(value) between 1 and 600),
+  value text not null check (char_length(value) between 1 and 120),
   updated_at timestamptz not null default now(),
   updated_by text,
   primary key (lang, key)
@@ -1155,7 +1155,7 @@ begin
   select * into pl from public.pledges where id = p_pledge for update;
   if not found then raise exception 'Pledge not found' using errcode = 'P0002'; end if;
   if pl.status <> 'active' then raise exception 'Pledge not active' using errcode = '02000'; end if;
-  if jsonb_typeof(p_installments) <> 'array' or jsonb_array_length(p_installments) not between 1 and 60 then raise exception 'Invalid installments' using errcode = '22023'; end if;
+  if jsonb_typeof(p_installments) <> 'array' or jsonb_array_length(p_installments) not between 1 and 12 then raise exception 'Invalid installments' using errcode = '22023'; end if;
   old_total := pl.total_sek;
   select count(*) into old_count from public.pledge_installments where pledge_id = p_pledge;
   -- Park existing sequence numbers so renumbering cannot collide.
@@ -1318,7 +1318,7 @@ begin
     raise exception 'Invalid registration';
   end if;
   if payload->>'frequency' = 'monthly' and (
-     (payload->>'months')::integer not between 1 and 60
+     (payload->>'months')::integer not between 1 and 12
      or (payload->>'amountSek')::integer % (payload->>'months')::integer <> 0) then
     raise exception 'Plan total must divide evenly by its number of months';
   end if;
