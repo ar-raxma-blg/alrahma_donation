@@ -30,7 +30,6 @@ export default function RegisterForm({ lang, transparencyFiles, inviteCode = nul
   const [displayMode, setDisplayMode] = useState<'anonymous' | 'entered' | 'custom'>('anonymous');
   const [displayName, setDisplayName] = useState('');
   const [paymentMethod, setPaymentMethod] = useState<'swish' | 'bank_transfer'>('swish');
-  const [reference, setReference] = useState('');
   const [honeypot, setHoneypot] = useState('');
   const text = formText[lang];
   const [submitted, setSubmitted] = useState(false);
@@ -73,7 +72,6 @@ export default function RegisterForm({ lang, transparencyFiles, inviteCode = nul
         else setError(text[result.error] || text.failed);
         return;
       }
-      setReference(result.reference);
       setSubmitted(true);
     } catch (e) {
       setError(text.failed);
@@ -91,8 +89,6 @@ export default function RegisterForm({ lang, transparencyFiles, inviteCode = nul
         <div className="mx-auto max-w-md text-base leading-relaxed text-mosque-mint">
           {text.pending}
         </div>
-        <div className="mt-4 text-base text-mosque-mint">{text.reference}</div>
-        <div className="mt-2 break-all font-mono font-bold text-mosque-goldLight" dir="ltr">{reference}</div>
 
         {transparencyFiles.length > 0 && (
           <div className="mx-auto mt-6 max-w-md rounded-2xl border border-white/10 bg-white/5 p-5 text-left">
@@ -131,7 +127,7 @@ export default function RegisterForm({ lang, transparencyFiles, inviteCode = nul
       <div className="mb-4 grid grid-cols-1 gap-3.5 sm:grid-cols-2">
         <Field label={t(lang, 'fullName')} value={name} onChange={setName} placeholder="e.g. Ali Hassan" />
         <Field type="email" label={t(lang, 'email')} value={email} onChange={setEmail} placeholder="name@email.com" />
-        <Field type="tel" required={comms.sms || comms.whatsapp} label={t(lang, 'phone')} value={phone} onChange={setPhone} placeholder="+46 70 000 00 00" />
+        <Field type="tel" label={t(lang, 'phone')} value={phone} onChange={setPhone} placeholder="+46 70 000 00 00" />
         <Field type="number" label={t(lang, 'amount')} value={amount} onChange={setAmount} placeholder="1000" />
       </div>
       <label className="mb-4 block text-base">

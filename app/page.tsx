@@ -1,4 +1,5 @@
 import { createClient } from '@supabase/supabase-js';
+import { swishCommerceReady } from '@/lib/swish-commerce';
 import { paypalUrl, qrSvg, swishUrl } from '@/lib/qr';
 
 import { PublicDonation } from '@/lib/types';
@@ -73,9 +74,11 @@ export default async function TrackerPage({ searchParams: searchParamsPromise }:
     ] as [string, string | undefined][]
   ).filter(([, v]) => v && v.trim()) as [string, string][];
   const showQr = settings?.show_qr_codes !== false;
+  // Both the admin toggle and the server config must be on (never trust the DB flag alone).
+  const swishCommerce = settings?.swish_commerce_enabled === true && swishCommerceReady();
   const showBank = settings?.show_bank_transfer !== false;
   const qrCodes = {
-    swish: !showQr ? undefined : swish || settings?.swish_qr_url ? { kind: 'swish' as const, svg: swish ? await qrSvg(swish) : undefined, imageUrl: settings?.swish_qr_url || undefined, detail: settings?.swish_number || undefined } : undefined,
+    swish: swishCommerce ? { kind: 'swish' as const, commerce: true } : !showQr ? undefined : swish || settings?.swish_qr_url ? { kind: 'swish' as const, svg: swish ? await qrSvg(swish) : undefined, imageUrl: settings?.swish_qr_url || undefined, detail: settings?.swish_number || undefined } : undefined,
     // PayPal only uses its own configured link/image; never reuse Swish here.
     paypal: !showQr ? undefined : settings?.paypal_qr_url
       ? { kind: 'paypal' as const, imageUrl: settings.paypal_qr_url, detail: settings.paypal_link?.replace(/^https?:\/\//i, '') || undefined, href: paypal || undefined }

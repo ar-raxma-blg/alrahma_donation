@@ -1,9 +1,12 @@
 import { Lang } from '@/lib/types';
 import { useT } from '@/components/TranslationProvider';
 import CopyButton from './CopyButton';
+import SwishPayForm from './SwishPayForm';
 
 export interface QrCode {
   kind: 'swish' | 'paypal' | 'card' | 'bank';
+  // Swish Handel: render the amount + phone form instead of the QR/number
+  commerce?: boolean;
   svg?: string;
   // uploaded QR image; takes precedence over svg
   imageUrl?: string;
@@ -38,7 +41,7 @@ export default function PaymentQR({
   return (
     <div className={`${CARD} p-5 sm:p-8`}>
       <h2 className="text-3xl font-extrabold leading-tight">{t(lang, 'instantTitle')}</h2>
-      <p className="mt-2 text-base text-mosque-muted">{t(lang, 'instantSubtitle')}</p>
+      <p className="mt-2 text-base text-mosque-muted">{t(lang, cards.some(c => c.commerce) ? 'instantSubtitleSwish' : 'instantSubtitle')}</p>
 
       <div className={`mt-6 grid grid-cols-1 gap-4 ${cols}`}>
         {cards.map((c) => {
@@ -48,7 +51,9 @@ export default function PaymentQR({
           return (
             <div key={c.kind} className="flex min-w-0 flex-col items-center rounded-2xl border border-white/10 bg-black/20 p-4 text-center">
               <h3 className="mb-3 text-base font-bold uppercase tracking-widest text-mosque-goldLight">{title}</h3>
-              {c.imageUrl ? (
+              {c.commerce ? (
+                <SwishPayForm lang={lang} />
+              ) : c.imageUrl ? (
                 <div className="aspect-square w-full max-w-[10.5rem] rounded-xl bg-white p-2">
                   {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img src={c.imageUrl} alt={qrAlt} width={168} height={168} loading="lazy" className="h-full w-full object-contain" />
@@ -61,7 +66,7 @@ export default function PaymentQR({
                   aria-label={qrAlt}
                 />
               )}
-              {c.href && (
+              {!c.commerce && c.href && (
                 <a
                   href={c.href}
                   target="_blank"
@@ -71,8 +76,8 @@ export default function PaymentQR({
                   {t(lang, openKey)}
                 </a>
               )}
-              <div className="mt-3 text-base text-mosque-muted">{t(lang, hintKey[c.kind])}</div>
-              {c.detail && (
+              {!c.commerce && <div className="mt-3 text-base text-mosque-muted">{t(lang, hintKey[c.kind])}</div>}
+              {!c.commerce && c.detail && (
                 <div className="mt-3 flex w-full max-w-full items-center justify-between gap-2 rounded-lg border border-white/10 bg-black/30 px-3 py-2.5">
                   <span className={`min-w-0 flex-1 font-mono font-extrabold text-white ${c.kind === 'swish' ? 'whitespace-nowrap text-base tracking-normal' : 'break-all text-sm leading-6'}`} dir="ltr">{c.detail}</span>
                   <CopyButton value={c.detail} label={t(lang, 'copy')} doneLabel={t(lang, 'copied')} name={c.kind === 'swish' ? t(lang, 'swishNumber') : title} />
