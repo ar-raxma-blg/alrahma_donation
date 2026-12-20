@@ -37,3 +37,10 @@ Expected: `HTTP 404: mutual TLS works`. A TLS or network failure means the certi
 See `.env.example` (section "Swish Commerce"). All are validated only when `INTEGRATION_SWISH_COMMERCE=true`; errors name the variable and never print values.
 
 _The IP-filter rule, cron schedule, renewal steps and the test-to-production checklist are added in later phases._
+
+## Swish callback, status checks and reconcile (phases 3-4)
+- Migration `202612200002_swish_callback.sql` (run after `202611300001/2`): back up, run in the SQL Editor inside `begin; … commit;` on **both** databases, then `supabase migration repair`.
+- Swish calls `POST /api/swish/callback/<SWISH_CALLBACK_PATH_TOKEN>` (HTTPS, port 443). The route checks the path token and the `callbackIdentifier`, then re-fetches the status from Swish before confirming. Check the Vercel log for the one-time line `Swish callback shape: headers=[…] body=[…]` on the first MSS callback to confirm where Swish puts the identifier.
+- Safety net: call `GET /api/cron/swish-reconcile` every 5 minutes with `Authorization: Bearer $CRON_SECRET` (Vercel Cron needs a plan that allows 5-minute schedules, otherwise use an external scheduler). It only reads status from Swish, at most 50 per run, 1 s apart.
+- **IP filter:** add a Vercel Firewall rule allowing only Swish's published callback IP ranges (from Swish's documentation) for the path `/api/swish/callback/*`.
+- Local MSS testing: run a tunnel (`cloudflared tunnel --url http://localhost:3000`) and set `CALLBACK_BASE_URL` to its `https://` URL in `.env.local`.
