@@ -8,6 +8,7 @@
     "start": "next start",
     "lint": "next lint",
     "test": "node tests/run.cjs",
+    "swish:ping": "node scripts/swish-ping.cjs",
     "test:homepage-ui": "node scripts/homepage-smoke.cjs"
   },
   "dependencies": {
