@@ -61,7 +61,7 @@ export function reconcileDeps(db: SupabaseClient): ReconcileDeps {
     async expire(row) {
       const now = new Date().toISOString();
       await db.from('swish_payments').update({ status: 'cancelled', error_code: 'EXPIRED', updated_at: now }).eq('id', row.id).eq('status', 'pending');
-      await db.from('donations').update({ status: 'rejected' }).eq('id', row.donation_id).eq('status', 'pending');
+      await db.rpc('settle_swish_donation', { p_donation: row.donation_id, p_state: 'rejected' });
     },
     now: () => Date.now(),
     sleep: ms => new Promise(r => setTimeout(r, ms))
