@@ -36,4 +36,30 @@ Expected: a Swish HTTP status (for example 404) without a TLS error, which prove
 ### Environment variables
 See `.env.example` (section "Swish Commerce"). All are validated only when `INTEGRATION_SWISH_COMMERCE=true`; errors name the variable and never print values.
 
-_The IP-filter rule, cron schedule, renewal steps and the test-to-production checklist are added in later phases._
+### Schedule the reconcile job (Supabase pg_cron, not Vercel)
+We run on Vercel Hobby, which only allows daily crons, so Supabase calls the route every 5 minutes. It re-checks
+Swish payments whose callback never arrived (and closes requests still pending after 15 minutes; a late PAID
+still wins). Set this up once **per Supabase project**: `donera2` now, and any project where Swish is switched on.
+The secret lives in Supabase Vault, never in the repo. `CRON_SECRET` is the same value as in the Vercel environment.
+
+```sql
+-- once per project
+create extension if not exists pg_cron;
+create extension if not exists pg_net;
+select vault.create_secret('<CRON_SECRET>', 'cron_secret');
+
+select cron.schedule('swish-reconcile', '*/5 * * * *', $$
+  select net.http_get(
+    url := 'https://<domain>/api/cron/swish-reconcile',
+    headers := jsonb_build_object('Authorization', 'Bearer ' ||
+      (select decrypted_secret from vault.decrypted_secrets where name = 'cron_secret')),
+    timeout_milliseconds := 60000);
+$$);
+```
+Check: `select * from cron.job_run_details order by start_time desc limit 5;` and the response with
+`select status_code, content from net._http_response order by created desc limit 5;` (expect 200).
+Stop it with `select cron.unschedule('swish-reconcile');`. If Swish is off the route answers `{"disabled":true}`.
+
+The WhatsApp reminder job (`/api/cron/whatsapp`) is deliberately **not** scheduled: WhatsApp is not used, flags stay false.
+
+_The IP-filter rule, renewal steps and the test-to-production checklist are added in later phases._

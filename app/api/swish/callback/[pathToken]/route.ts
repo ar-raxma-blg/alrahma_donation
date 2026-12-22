@@ -29,7 +29,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ pat
   if (!/^[0-9A-F]{32}$/.test(instructionId)) return empty(400);
 
   const db = supabaseAdmin();
-  const { data: payment } = await db.from('swish_payments').select('id, donation_id, status, amount_sek, callback_id_hash').eq('instruction_id', instructionId).maybeSingle();
+  const { data: payment } = await db.from('swish_payments').select('id, donation_id, status, amount_sek, error_code, callback_id_hash').eq('instruction_id', instructionId).maybeSingle();
   if (!payment) return empty(404);
 
   const identifier = (typeof body.callbackIdentifier === 'string' && body.callbackIdentifier)
