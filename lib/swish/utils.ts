@@ -16,9 +16,12 @@ export function sanitizeMessage(text: string) {
 }
 
 // 0701234567 | +46701234567 | 46701234567 -> 46701234567. Swedish mobile numbers only.
+// Swish MSS test payer (4671234768) is accepted only when SWISH_ENV is not 'production'.
+export const SWISH_TEST_PAYER = '4671234768';
 export function normalizeMobile(input: string): string | null {
-  const v = input.replace(/[\s-]/g, '');
-  const m = v.match(/^(?:\+46|0046|46|0)(7[02369]\d{7})$/);
+  const v = input.replace(/[\s-]/g, '').replace(/^\+/, '');
+  if (process.env.SWISH_ENV !== 'production' && v === SWISH_TEST_PAYER) return v;
+  const m = v.match(/^(?:0046|46|0)(7[02369]\d{7})$/);
   return m ? `46${m[1]}` : null;
 }
 

@@ -8,6 +8,7 @@ import SwishLogo from './SwishLogo';
 // Normalise 07xxxxxxxx / +467xxxxxxxx / 467xxxxxxxx to 467xxxxxxxx; null if not a Swedish mobile.
 export function normalizeSwishPhone(raw: string): string | null {
   const d = raw.replace(/[\s-]/g, '').replace(/^\+/, '');
+  if (d === '4671234768') return d; // Swish MSS test payer; server rejects it in production
   const m = /^(?:0|46)(7[02369]\d{7})$/.exec(d);
   return m ? `46${m[1]}` : null;
 }

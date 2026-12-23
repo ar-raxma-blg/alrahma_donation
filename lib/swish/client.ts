@@ -35,7 +35,7 @@ export function createPaymentRequest(instructionId: string, body: PaymentRequest
       });
     });
     req.on('timeout', () => req.destroy(new SwishError(0, 'TIMEOUT')));
-    req.on('error', e => reject(e instanceof SwishError ? e : new SwishError(0, 'NETWORK')));
+    req.on('error', e => { if (!(e instanceof SwishError)) console.error('[swish] network error', (e as NodeJS.ErrnoException).code, e.message); reject(e instanceof SwishError ? e : new SwishError(0, 'NETWORK')); });
     req.end(payload);
   });
 }
@@ -55,7 +55,7 @@ export function getPaymentRequest(instructionId: string): Promise<PaymentStatus>
       });
     });
     req.on('timeout', () => req.destroy(new SwishError(0, 'TIMEOUT')));
-    req.on('error', e => reject(e instanceof SwishError ? e : new SwishError(0, 'NETWORK')));
+    req.on('error', e => { if (!(e instanceof SwishError)) console.error('[swish] network error', (e as NodeJS.ErrnoException).code, e.message); reject(e instanceof SwishError ? e : new SwishError(0, 'NETWORK')); });
     req.end();
   });
 }
