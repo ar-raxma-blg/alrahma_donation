@@ -8,20 +8,25 @@ import { getAdminUser } from '@/lib/auth';
 import { fmtSEK } from '@/lib/format';
 import { supabaseAdmin } from '@/lib/supabase/server';
 import RowActions from '../RowActions';
-import RefundForm from './RefundForm';
+import { DiscrepancyForm, ManualRefundForm } from './TransactionActions';
+import { stockholmToday } from '@/lib/admin/dates';
 
+const HISTORY_ACTIONS = ['transaction.manual_refund', 'transaction.discrepancy_mark', 'transaction.discrepancy_resolve', 'transaction.correction'];
+type Change = { comment?: { to?: string }; refunded_on?: { to?: string } };
 const when = (iso: string) => new Date(iso).toLocaleString('sv-SE', { timeZone: 'Europe/Stockholm', dateStyle: 'medium', timeStyle: 'short' });
 
 export default async function TransactionDetail({ params: paramsPromise }: { params: Promise<{ id: string }> }) {
   const params = await paramsPromise;
   if (!/^[0-9a-f-]{36}$/.test(params.id)) notFound();
   const db = supabaseAdmin();
-  const [{ data: t }, names, user] = await Promise.all([
+  const [{ data: t }, names, user, { data: history }] = await Promise.all([
     db.from('transactions').select('*, campaign:campaigns(id, title), donor:donor_profiles(id, full_name), installment:pledge_installments(seq, pledge_id)').eq('id', params.id).maybeSingle(),
     getAdminNames(),
-    getAdminUser()
+    getAdminUser(),
+    db.from('audit_log').select('at, user_name, action, changes').eq('object_type', 'transaction').eq('object_id', params.id).in('action', HISTORY_ACTIONS).order('at', { ascending: true })
   ]);
   if (!t) notFound();
+  const owner = !!(await getAdminUser('owner'));
 
   const online = ['swish', 'card', 'paypal'].includes(t.method);
   const campaign = t.campaign as { id: string; title: string } | null;
@@ -36,7 +41,19 @@ export default async function TransactionDetail({ params: paramsPromise }: { par
   if (t.approved_at) events.push({ at: t.approved_at, text: `Godkänd av ${who(t.approved_by)}` });
   else if (t.status === 'confirmed') events.push({ at: t.created_at, text: 'Bekräftad av betalleverantören' });
   if (t.status === 'rejected') events.push({ at: t.created_at, text: 'Avvisad' });
-  if (t.status === 'refunded') events.push({ at: t.created_at, text: `Återbetald: ${t.refund_reason}` });
+  // Everything staff did after the payment: manual refunds, discrepancies (all of them, also resolved) and corrections.
+  const entries = (history ?? []) as { at: string; user_name: string | null; action: string; changes: Change | null }[];
+  for (const h of entries) {
+    const by = h.user_name ?? 'Admin';
+    const note = h.changes?.comment?.to ?? '';
+    if (h.action === 'transaction.manual_refund') events.push({ at: h.at, text: `Manuellt återbetald av ${by}${h.changes?.refunded_on?.to ? `, ${fmtDate(h.changes.refunded_on.to)}` : ''}: ${note}` });
+    else if (h.action === 'transaction.discrepancy_mark') events.push({ at: h.at, text: `Avvikelse markerad av ${by}: ${note}` });
+    else if (h.action === 'transaction.discrepancy_resolve') events.push({ at: h.at, text: `Avvikelse löst av ${by}: ${note}` });
+    else if (h.action === 'transaction.correction') events.push({ at: h.at, text: `Rättad av ${by} (status tillbaka till bekräftad): ${note}` });
+  }
+  // Older refunds were only a status change in our system (no money moved): show them as such.
+  if (t.status === 'refunded' && !entries.some(h => h.action === 'transaction.manual_refund')) events.push({ at: t.created_at, text: `Markerad som återbetald (äldre, bara statusändring): ${t.refund_reason}` });
+  events.sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
 
   const rows: [string, React.ReactNode][] = [
     ['Belopp', <b key="a" className="tabular-nums">{fmtSEK(t.amount_sek)}</b>],
@@ -56,10 +73,11 @@ export default async function TransactionDetail({ params: paramsPromise }: { par
       <PageHead title="Transaktion" sub={online ? 'Onlinebetalning. Raden är låst och kan inte ändras.' : undefined} action={<Link href="/admin/transaktioner" className="text-sm font-bold underline">Tillbaka</Link>} />
       <div className="grid items-start gap-4 lg:grid-cols-2">
         <Card>
-          <div className="mb-3"><Pill tone={t.status === 'confirmed' ? 'green' : t.status === 'rejected' || t.status === 'refunded' ? 'grey' : 'amber'}>{TX_STATUS_SV[t.status]}</Pill></div>
+          <div className="mb-3"><Pill tone={t.status === 'confirmed' ? 'green' : t.status === 'rejected' || t.status === 'refunded' ? 'grey' : 'amber'}>{TX_STATUS_SV[t.status]}</Pill>{t.discrepancy && <span className="ml-2"><Pill tone="red">Avvikelse</Pill></span>}</div>
           <dl className="grid grid-cols-[9rem_minmax(0,1fr)] gap-x-4 gap-y-2 text-sm">
             {rows.map(([k, v]) => (<div key={k} className="contents"><dt className="text-mosque-ink/60">{k}</dt><dd className="break-words">{v}</dd></div>))}
           </dl>
+          {t.discrepancy && <div role="status" className="mt-4 rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-900"><b>Öppen avvikelse.</b> Räknas inte i totalen. {t.discrepancy_note} <span className="text-red-900/70">({t.discrepancy_by_name ?? 'Admin'}, {when(t.discrepancy_at)})</span></div>}
           {t.status === 'awaiting_approval' && <div className="mt-5 flex justify-end"><RowActions id={t.id} own={t.registered_by === user?.id} /></div>}
         </Card>
         <div className="flex flex-col gap-4">
@@ -74,7 +92,8 @@ export default async function TransactionDetail({ params: paramsPromise }: { par
               <b className="text-mosque-ink">Kontrollera status igen</b> är inte tillgängligt än. Ingen betalleverantör är ansluten i den nya admin, så statusen kan inte hämtas härifrån.
             </Card>
           )}
-          {t.status === 'confirmed' && <RefundForm id={t.id} />}
+          {t.status === 'confirmed' && <DiscrepancyForm id={t.id} open={t.discrepancy} markedByMe={t.discrepancy_by === user?.id} />}
+          {t.status === 'confirmed' && !t.discrepancy && owner && <ManualRefundForm id={t.id} amount={t.amount_sek} today={stockholmToday()} />}
         </div>
       </div>
     </div>

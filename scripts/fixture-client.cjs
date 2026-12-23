@@ -1,8 +1,16 @@
 // PostgreSQL-backed Supabase test double. Only used with isolated fixture data.
 const allowed = new Set(['admins','donors','donor_profiles','donor_consents','campaign_settings','campaign_totals','campaigns','campaign_stats','homepage_totals','transactions','installment_balances','public_donations','broadcast_log','notification_templates','audit_log','pledges','pledge_installments']);
 const ident = value => { if (!/^[a-z_]+$/.test(value)) throw new Error('Invalid fixture identifier'); return '"'+value+'"'; };
+const functions = new Set(['register_manual_refund','mark_transaction_discrepancy','resolve_transaction_discrepancy']);
 function fixtureClient(db) {
-  return { from(table) {
+  return {
+  async rpc(name, args = {}) {
+    if (!functions.has(name)) throw new Error('Unsupported fixture function: ' + name);
+    const keys = Object.keys(args);
+    try { await db.query('select ' + name + '(' + keys.map((k, i) => ident(k).replace(/"/g, '') + ' => $' + (i + 1)).join(', ') + ')', keys.map(k => args[k])); return { data: null, error: null }; }
+    catch (error) { return { data: null, error: { message: error.message, code: error.code } }; }
+  },
+  from(table) {
     if (!allowed.has(table)) throw new Error('Unsupported fixture table: '+table);
     let operation='select', projection='*', payload, options={}, filters=[], order=[], limit, offset=0, single=false, count=false, head=false;
     const q={
