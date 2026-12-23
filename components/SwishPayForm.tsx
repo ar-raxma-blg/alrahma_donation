@@ -1,9 +1,10 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
+
 import { Lang } from '@/lib/types';
-import { useT } from '@/components/TranslationProvider';
 import SwishLogo from './SwishLogo';
+import { useT } from '@/components/TranslationProvider';
 
 // Normalise 07xxxxxxxx / +467xxxxxxxx / 467xxxxxxxx to 467xxxxxxxx; null if not a Swedish mobile.
 export function normalizeSwishPhone(raw: string): string | null {
@@ -13,7 +14,7 @@ export function normalizeSwishPhone(raw: string): string | null {
   return m ? `46${m[1]}` : null;
 }
 
-const PRESETS = [100, 250, 500, 1000];
+const PRESETS = [500, 1000, 1500, 2000];
 
 type Phase = 'idle' | 'starting' | 'waiting' | 'paid' | 'failed' | 'cancelled' | 'timeout';
 const POLL_MS = 3000;
