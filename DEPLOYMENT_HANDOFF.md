@@ -33,6 +33,16 @@ npm run swish:ping   # reads SWISH_* (base64) from .env.local; production needs 
 ```
 Expected: a Swish HTTP status (for example 404) without a TLS error, which proves mutual TLS works. A TLS or network failure means the certificate, key, passphrase or CA is wrong. Do not paste the output anywhere that could contain secrets.
 
+### Real payments only on the custom domain
+**Real Swish payments only on the custom domain. Never on preview or vercel.app. Callbacks must reach the server without login.**
+Vercel Deployment Protection answers 401 (login page) to Swish's callback on previews and can do so on `*.vercel.app`, so a
+payment is taken but never confirmed. The donate route therefore refuses to create a payment, logs `[swish] betalning nekad: <reason>`
+and shows the donor a generic message when:
+- `SWISH_ENV=production` and `VERCEL_ENV` is not `production`, or
+- `SWISH_ENV=production` and the callback base address (`CALLBACK_BASE_URL`) is a `*.vercel.app` host.
+
+Production: `CALLBACK_BASE_URL=https://donera2.alrahmaborlange.se`. Preview: `SWISH_ENV=test`, the test certificate and a test database.
+
 ### Environment variables
 See `.env.example` (section "Swish Commerce"). All are validated only when `INTEGRATION_SWISH_COMMERCE=true`; errors name the variable and never print values.
 

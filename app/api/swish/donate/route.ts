@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { supabaseAdmin } from '@/lib/supabase/server';
 import { swishCommerceReady, logSwishConfigIssues } from '@/lib/swish-commerce';
+import { swishProductionBlock } from '@/lib/swish/guard';
 import { createPaymentRequest, SwishError } from '@/lib/swish/client';
 import { newInstructionId, newPayeeReference, normalizeMobile, sanitizeMessage, sha256, toSwishAmount } from '@/lib/swish/utils';
 import crypto from 'crypto';
@@ -59,6 +60,12 @@ export async function POST(req: NextRequest) {
   const pathToken = process.env.SWISH_CALLBACK_PATH_TOKEN;
   const baseUrl = (process.env.CALLBACK_BASE_URL || process.env.NEXT_PUBLIC_SITE_URL || req.nextUrl.origin).replace(/\/$/, '');
   logSwishConfigIssues(baseUrl);
+  // Before any record or Swish request exists: a real payment on a preview or vercel.app address would be paid but never confirmed.
+  const blocked = swishProductionBlock({ SWISH_ENV: process.env.SWISH_ENV, VERCEL_ENV: process.env.VERCEL_ENV }, baseUrl);
+  if (blocked) {
+    console.error(`[swish] betalning nekad: ${blocked}`);
+    return fail('Betalningen kunde inte startas just nu.', 503);
+  }
   if (!alias || !pathToken) return fail('Swish är inte konfigurerat.', 503);
 
   // 1. Our records first. The donation stays 'pending' until the callback confirms it.
