@@ -29,7 +29,7 @@ function load(file,mocks){const mod={exports:{}};const code=ts.transpileModule(f
  rows=(await client.from('installment_balances').select('*').eq('pledge_id',id).order('seq')).data;assert.equal(rows[0].paid_sek,200);assert.equal(rows[0].outstanding_sek,300);assert.equal(pledgeState('active',rows,'2026-11-12'),'overdue');
  for(const row of rows){actor={id:A,name:'Fixture Admin'};const r=await payment(row.outstanding_sek,row.installment_id);assert.equal(r.ok,true,r.error);actor={id:B,name:'Second Admin'};assert.equal((await txs.decideTransaction(r.id,'approve')).ok,true);}
  rows=(await client.from('installment_balances').select('*').eq('pledge_id',id).order('seq')).data;assert.equal(pledgeState('active',rows,'2026-11-12'),'fulfilled');assert.equal(rows.reduce((n,r)=>n+r.paid_sek,0),1000);
- assert.equal((await txs.refundTransaction(partial.id,'Fixture refund')).ok,true);rows=(await client.from('installment_balances').select('*').eq('pledge_id',id).order('seq')).data;assert.equal(rows[0].outstanding_sek,200);
+ assert.equal((await txs.registerManualRefund(partial.id,{refunded_on:'2026-11-02',amount_sek:200,comment:'Fixture refund'})).ok,true);rows=(await client.from('installment_balances').select('*').eq('pledge_id',id).order('seq')).data;assert.equal(rows[0].outstanding_sek,200);
  assert.equal((await pledges.cancelPledge(id,'Fixture cancellation')).ok,true);assert.equal((await payment(100,rows[0].installment_id)).ok,false);
  assert.equal(pledgeState('active',[],'2026-11-12'),'on_plan');
  assert.ok((await db.query('select count(*) n from audit_log')).rows[0].n>0);

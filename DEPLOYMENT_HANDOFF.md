@@ -62,4 +62,16 @@ Stop it with `select cron.unschedule('swish-reconcile');`. If Swish is off the r
 
 The WhatsApp reminder job (`/api/cron/whatsapp`) is deliberately **not** scheduled: WhatsApp is not used, flags stay false.
 
+### Manual refunds and discrepancies (migration 202612240001)
+Refunds are **never** sent to Swish. Staff pay the money back through the bank and then record it: Transaktioner → the payment →
+"Registrera manuell återbetalning" (Owner only; date, whole amount, comment; signed; whole gift leaves the total).
+"Markera avvikelse" (any admin) is for "Swish says PAID but the money is not on the bank statement": the payment stops counting in
+the total until a **different** admin resolves it with a comment (enforced in the database). Everything is written to `audit_log`.
+
+Run order on each database (backup first, then `begin; ... commit;`, then `supabase migration repair`):
+1. `supabase/migrations/202612240001_manual_refund_and_discrepancy.sql` (safe to run twice; adds columns, four functions, new `campaign_stats` and `check_totals()`; no enum values needed).
+2. Only if that database has the wrongly "refunded" 10 kr (Swish ref 9CA525F0…): `scripts/oneoff/2026-12-23-fix-swish-refund.sql`. It stops with an error on a database that does not have the row, and a second run changes nothing.
+3. Deploy the app **after** step 1 (the admin pages read the new columns).
+4. Check: `select public.check_totals();` shows every `*_diff` = 0.
+
 _The IP-filter rule, renewal steps and the test-to-production checklist are added in later phases._
