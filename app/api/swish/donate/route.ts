@@ -5,6 +5,7 @@ import { swishCommerceReady, logSwishConfigIssues } from '@/lib/swish-commerce';
 import { swishProductionBlock } from '@/lib/swish/guard';
 import { createPaymentRequest, SwishError } from '@/lib/swish/client';
 import { newInstructionId, newPayeeReference, normalizeMobile, sanitizeMessage, sha256, toSwishAmount } from '@/lib/swish/utils';
+import { logSwishFailure } from '@/lib/swish/diagnostics';
 import crypto from 'crypto';
 
 export const runtime = 'nodejs';
@@ -29,31 +30,31 @@ const fail = (error: string, status: number) => NextResponse.json({ error }, { s
 
 export async function POST(req: NextRequest) {
   // Both the environment flag AND the admin toggle must be on.
-  if (!swishCommerceReady()) return fail('Not found', 404);
+  if (!swishCommerceReady()) { console.error('[swish] create refused', { reason: 'INTEGRATION_SWISH_COMMERCE is not true' }); return fail('Not found', 404); }
   const db = supabaseAdmin();
   const { data: settings } = await db.from('campaign_settings').select('swish_commerce_enabled, is_live').eq('id', 'main').single();
-  if (settings?.swish_commerce_enabled !== true) return fail('Not found', 404);
-  if (settings.is_live === false) return fail('Insamlingen är pausad just nu.', 409);
+  if (settings?.swish_commerce_enabled !== true) { console.error('[swish] create refused', { reason: 'swish_commerce_enabled is off in campaign_settings' }); return fail('Not found', 404); }
+  if (settings.is_live === false) { console.error('[swish] create refused', { reason: 'campaign is paused (is_live=false)' }); return fail('Insamlingen är pausad just nu.', 409); }
 
   const origin = req.headers.get('origin');
-  if (origin && origin !== req.nextUrl.origin) return fail('Ogiltig förfrågan.', 403);
+  if (origin && origin !== req.nextUrl.origin) { console.error('[swish] create refused', { reason: 'origin mismatch', originHost: new URL(origin, 'http://x').host, expectedHost: req.nextUrl.host }); return fail('Ogiltig förfrågan.', 403); }
   const ip = req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || 'unknown';
-  if (limited(ip)) return fail('För många försök. Vänta en stund.', 429);
+  if (limited(ip)) { console.error('[swish] create refused', { reason: 'per-IP rate limit' }); return fail('För många försök. Vänta en stund.', 429); }
 
-  let body; try { body = await req.json(); } catch { return fail('Ogiltiga uppgifter.', 400); }
+  let body; try { body = await req.json(); } catch { console.error('[swish] create refused', { reason: 'invalid JSON body' }); return fail('Ogiltiga uppgifter.', 400); }
   const parsed = schema.safeParse(body);
-  if (!parsed.success) return fail(parsed.error.issues[0].message, 400);
+  if (!parsed.success) { console.error('[swish] create refused', { reason: 'validation failed', field: parsed.error.issues[0].path.join('.'), message: parsed.error.issues[0].message }); return fail(parsed.error.issues[0].message, 400); }
   const { amountKr, payerPhone, donorName, showName } = parsed.data;
 
   // E-commerce (push to a phone) only when the donor typed their own number; otherwise M-commerce.
   let payerAlias: string | undefined, phoneHash: string | null = null;
   if (payerPhone) {
     payerAlias = normalizeMobile(payerPhone) ?? undefined;
-    if (!payerAlias) return fail('Ange ett giltigt svenskt mobilnummer.', 400);
+    if (!payerAlias) { console.error('[swish] create refused', { reason: 'payer phone is not a valid Swedish mobile number' }); return fail('Ange ett giltigt svenskt mobilnummer.', 400); }
     phoneHash = sha256(payerAlias);
     const since = new Date(Date.now() - 3600_000).toISOString();
     const { count } = await db.from('swish_payments').select('id', { count: 'exact', head: true }).eq('payer_phone_hash', phoneHash).neq('status', 'failed').gte('created_at', since);
-    if ((count ?? 0) >= 3) return fail('För många försök med det här numret. Vänta en stund.', 429);
+    if ((count ?? 0) >= 3) { console.error('[swish] create refused', { reason: 'per-number limit (3/hour)' }); return fail('För många försök med det här numret. Vänta en stund.', 429); }
   }
 
   const alias = process.env.SWISH_PAYEE_ALIAS;
@@ -66,7 +67,7 @@ export async function POST(req: NextRequest) {
     console.error(`[swish] betalning nekad: ${blocked}`);
     return fail('Betalningen kunde inte startas just nu.', 503);
   }
-  if (!alias || !pathToken) return fail('Swish är inte konfigurerat.', 503);
+  if (!alias || !pathToken) { console.error('[swish] create refused', { reason: 'not configured', payeeAliasSet: !!alias, callbackPathTokenSet: !!pathToken }); return fail('Swish är inte konfigurerat.', 503); }
 
   // 1. Our records first. The donation stays 'pending' until the callback confirms it.
   // First name only, shown in the public feed when the donor typed one. Never the phone number.
@@ -76,7 +77,7 @@ export async function POST(req: NextRequest) {
   const { data: donation, error: dErr } = await db.from('donations').insert({
     display_name: displayName, amount_sek: amountKr, method: 'swish', status: 'pending', is_anonymous: !named
   }).select('id').single();
-  if (dErr || !donation) return fail('Kunde inte starta betalningen. Försök igen.', 503);
+  if (dErr || !donation) { console.error('[swish] create failed', { reason: 'could not insert donation', dbCode: dErr?.code, dbMessage: dErr?.message }); return fail('Kunde inte starta betalningen. Försök igen.', 503); }
 
   const instructionId = newInstructionId();
   const callbackIdentifier = crypto.randomBytes(16).toString('hex').toUpperCase();
@@ -86,6 +87,7 @@ export async function POST(req: NextRequest) {
     callback_id_hash: sha256(callbackIdentifier), payer_phone_hash: phoneHash, amount_sek: amountKr
   }).select('id').single();
   if (pErr || !payment) {
+    console.error('[swish] create failed', { reason: 'could not insert swish_payments', dbCode: pErr?.code, dbMessage: pErr?.message });
     await db.from('donations').update({ status: 'rejected' }).eq('id', donation.id);
     return fail('Kunde inte starta betalningen. Försök igen.', 503);
   }
@@ -106,6 +108,7 @@ export async function POST(req: NextRequest) {
       next: { type: 'app', url: `swish://paymentrequest?token=${encodeURIComponent(token)}&callbackurl=${encodeURIComponent(status)}` }
     }, { headers: { 'Cache-Control': 'no-store' } });
   } catch (e) {
+    logSwishFailure({ err: e, callbackUrl: `${baseUrl}/api/swish/callback/[token]`, payerAlias });
     const code = e instanceof SwishError ? e.errorCode ?? String(e.status) : 'UNKNOWN';
     await db.from('swish_payments').update({ status: 'failed', error_code: code, updated_at: new Date().toISOString() }).eq('id', payment.id);
     await db.from('donations').update({ status: 'rejected' }).eq('id', donation.id);
