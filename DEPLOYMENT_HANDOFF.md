@@ -66,7 +66,8 @@ The WhatsApp reminder job (`/api/cron/whatsapp`) is deliberately **not** schedul
 Refunds are **never** sent to Swish. Staff pay the money back through the bank and then record it: Transaktioner → the payment →
 "Registrera manuell återbetalning" (Owner only; date, whole amount, comment; signed; whole gift leaves the total).
 "Markera avvikelse" (any admin) is for "Swish says PAID but the money is not on the bank statement": the payment stops counting in
-the total until a **different** admin resolves it with a comment (enforced in the database). Everything is written to `audit_log`.
+the total until a **different** admin resolves it with a comment (enforced in the database). It also counts as unpaid on a pledge
+instalment (`installment_balances`) and in the legacy plan progress and reminders, which keep going until it is resolved. Everything is written to `audit_log`.
 
 Run order on each database (backup first, then `begin; ... commit;`, then `supabase migration repair`):
 1. `supabase/migrations/202612240001_manual_refund_and_discrepancy.sql` (safe to run twice; adds columns, four functions, new `campaign_stats` and `check_totals()`; no enum values needed).
