@@ -7,6 +7,8 @@ export function campaignProgress(raised: number, goal: number) {
   return { raised: safeRaised, goal: safeGoal, percent, barPercent: Math.min(100, percent), displayed };
 }
 
+// LEGACY counter + opening balance. Kept only to compare against the new total in
+// `npm run check:totals`; the public total comes from the homepage_totals view.
 export function publicRaised(totals: { raised_sek?: number; opening_raised_sek?: number } | null) {
   return Number(totals?.raised_sek ?? 0) + Number(totals?.opening_raised_sek ?? 0);
 }

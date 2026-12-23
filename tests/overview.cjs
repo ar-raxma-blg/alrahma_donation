@@ -3,7 +3,7 @@ const {PGlite}=require('@electric-sql/pglite');const {fixtureClient}=require('..
 function load(file,mocks){const mod={exports:{}};const code=ts.transpileModule(fs.readFileSync(file,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,esModuleInterop:true,jsx:ts.JsxEmit.ReactJSX}}).outputText;new Function('require','exports','module',code)(id=>{if(id in mocks)return mocks[id];if(id.startsWith('@/')||id.startsWith('.')){const target=id.startsWith('@/')?id.slice(2):path.resolve(path.dirname(file),id);return load(target+(fs.existsSync(target+'.ts')?'.ts':'.tsx'),mocks);}return require(id);},mod.exports,mod);return mod.exports;}
 (async()=>{const db=new PGlite();try{
  await db.exec("create role anon; create role authenticated; create role service_role; create schema auth; create table auth.users(id uuid primary key); create function auth.uid() returns uuid language sql as 'select null::uuid'; create schema storage; create table storage.buckets(id text primary key, name text, public boolean); create publication supabase_realtime;");
- await db.exec(fs.readFileSync('supabase/setup.sql','utf8').replace(/create extension if not exists "pgcrypto";/i,''));
+ await require('../scripts/apply-sql.cjs').applySchema(db);
  await db.exec("update campaign_totals set opening_raised_sek=25000, goal_sek=100000 where id='main'; insert into campaigns(id,title,slug,goal_sek) values ('aaaaaaaa-1111-4111-8111-111111111111','Fixture','fixture',1);");
  const today=new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Stockholm'}).format(new Date());
  await db.query("insert into transactions(campaign_id,amount_sek,received_on,method,status) values ('aaaaaaaa-1111-4111-8111-111111111111',200,$1,'swish','confirmed'),('aaaaaaaa-1111-4111-8111-111111111111',300,$1,'cash','awaiting_approval')",[today]);
@@ -16,9 +16,10 @@ function load(file,mocks){const mod={exports:{}};const code=ts.transpileModule(f
  const mocks={'@/lib/supabase/server':{supabaseAdmin:()=>wrapped}};
  const {loadOverviewDashboard}=load('lib/admin/overview.ts',mocks);
  const summary=await loadOverviewDashboard(true);assert.deepEqual(summary.homepage,{raised:25000,goal:100000});assert.equal(summary.operations.monthlyPaid,200);assert.equal(summary.operations.awaiting,1);assert.equal(summary.operations.outstanding,800);assert.equal(summary.operations.overdue,1);assert.equal(summary.broadcasts.length,1);
- const publicRoute=load('app/api/public/progress/route.ts',mocks);assert.deepEqual(await (await publicRoute.GET()).json(),summary.homepage);
+ const publicRoute=load('app/api/public/progress/route.ts',mocks);const publicJson=await (await publicRoute.GET()).json();assert.equal(publicJson.raised,summary.homepage.raised);assert.equal(publicJson.goal,summary.homepage.goal);
+ assert.deepEqual(summary.openingBalance,{opening:25000,confirmed:0});assert.deepEqual(summary.comparison,{old:25000,current:25000});
  historyReads=0;const limited=await loadOverviewDashboard(false);assert.equal(historyReads,0);assert.equal(limited.broadcasts,null);
- const failure=load('lib/admin/overview.ts',{'@/lib/supabase/server':{supabaseAdmin:()=>({from(table){if(table==='campaign_totals')return {select(){return this;},eq(){return this;},single:async()=>({data:null,error:{message:'offline'}})};return client.from(table);}})}});
+ const failure=load('lib/admin/overview.ts',{'@/lib/supabase/server':{supabaseAdmin:()=>({from(table){if(table==='homepage_totals')return {select(){return this;},eq(){return this;},single:async()=>({data:null,error:{message:'offline'}})};return client.from(table);}})}});
  assert.equal((await failure.loadOverviewDashboard(true)).homepage,null);
  const React=require('react'),{renderToStaticMarkup}=require('react-dom/server');
  const render=async owner=>renderToStaticMarkup(await load('app/admin/(panel)/page.tsx',{'@/lib/auth':{getAdminUser:async()=>owner?{id:'owner'}:null},'@/lib/admin/overview':{loadOverviewDashboard:async()=>summary}}).default());

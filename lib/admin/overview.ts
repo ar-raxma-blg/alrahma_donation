@@ -10,12 +10,21 @@ export async function loadOverviewDashboard(owner: boolean) {
   const db = supabaseAdmin();
   const today = stockholmToday();
   const monthStart = `${today.slice(0, 7)}-01`;
-  const [homepage, operations, broadcasts] = await Promise.allSettled([
+  const [homepage, comparison, operations, broadcasts] = await Promise.allSettled([
     (async () => {
-      const { data, error } = await db.from('campaign_totals').select('raised_sek, opening_raised_sek, goal_sek').eq('id', 'main').single();
+      const { data, error } = await db.from('homepage_totals').select('raised_sek, confirmed_sek, opening_raised_sek, goal_sek').single();
       if (error || !data) throw new Error('Homepage totals unavailable');
-      return { raised: publicRaised(data), goal: Number(data.goal_sek) };
+      return { raised: Number(data.raised_sek), goal: Number(data.goal_sek), confirmed: Number(data.confirmed_sek), opening: Number(data.opening_raised_sek) };
     })(),
+    // Owner-only side-by-side of the old (legacy counter) and new (transactions) homepage total.
+    owner ? (async () => {
+      const [legacy, current] = await Promise.all([
+        db.from('campaign_totals').select('raised_sek, opening_raised_sek').eq('id', 'main').single(),
+        db.from('homepage_totals').select('raised_sek').single()
+      ]);
+      if (legacy.error || !legacy.data || current.error || !current.data) throw new Error('Totals comparison unavailable');
+      return { old: publicRaised(legacy.data), current: Number(current.data.raised_sek) };
+    })() : Promise.resolve(null),
     (async () => {
       const [balances, payments, awaiting, recent] = await Promise.all([
         readReportPages<Balance>((from, to) => db.from('installment_balances').select('due_on, outstanding_sek').eq('pledge_status', 'active').gt('outstanding_sek', 0).order('installment_id').range(from, to)),
@@ -40,7 +49,9 @@ export async function loadOverviewDashboard(owner: boolean) {
   ]);
   return {
     today, monthStart,
-    homepage: homepage.status === 'fulfilled' ? homepage.value : null,
+    homepage: homepage.status === 'fulfilled' ? { raised: homepage.value.raised, goal: homepage.value.goal } : null,
+    openingBalance: homepage.status === 'fulfilled' ? { opening: homepage.value.opening, confirmed: homepage.value.confirmed } : null,
+    comparison: comparison.status === 'fulfilled' ? comparison.value : null,
     operations: operations.status === 'fulfilled' ? operations.value : null,
     broadcasts: broadcasts.status === 'fulfilled' ? broadcasts.value : null
   };
