@@ -8,7 +8,7 @@ import { fmtSEK } from '@/lib/format';
 import { supabaseAdmin } from '@/lib/supabase/server';
 import RowActions from './RowActions';
 
-type Params = { status?: string; method?: string; campaign?: string; period?: string; q?: string };
+type Params = { discrepancy?: string; status?: string; method?: string; campaign?: string; period?: string; q?: string };
 const TONE: Record<string, 'green' | 'amber' | 'red' | 'grey'> = { confirmed: 'green', awaiting_approval: 'amber', pending_provider: 'amber', rejected: 'grey', refunded: 'grey' };
 const select = 'rounded-xl border border-mosque-ink/15 bg-mosque-cream/40 px-4 py-3 text-sm outline-none focus:border-mosque-emerald focus:bg-white';
 
@@ -20,11 +20,12 @@ export default async function Transactions({ searchParams }: { searchParams: Pro
 
   let q = db
     .from('transactions')
-    .select('id, amount_sek, received_on, method, status, display_name, receipt_no, registered_by, installment_id, created_at, campaign:campaigns(title), donor:donor_profiles(full_name)', { count: 'exact' })
+    .select('id, amount_sek, received_on, method, status, display_name, receipt_no, registered_by, installment_id, created_at, discrepancy, campaign:campaigns(title), donor:donor_profiles(full_name)', { count: 'exact' })
     .order('received_on', { ascending: false })
     .order('created_at', { ascending: false })
     .limit(200);
   if (p.status) q = q.eq('status', p.status);
+  if (p.discrepancy === '1') q = q.eq('discrepancy', true);
   if (p.method) q = q.eq('method', p.method);
   if (p.campaign) q = q.eq('campaign_id', p.campaign);
   if (p.period === 'today') q = q.gte('received_on', today);
@@ -36,11 +37,11 @@ export default async function Transactions({ searchParams }: { searchParams: Pro
   const [{ data, count, error }, { data: campaigns }, names] = await Promise.all([q, db.from('campaigns').select('id, title').order('created_at', { ascending: false }), getAdminNames()]);
   const rows = (data ?? []) as unknown as {
     id: string; amount_sek: number; received_on: string; method: string; status: string; display_name: string | null;
-    receipt_no: string | null; registered_by: string | null; installment_id: string | null;
+    receipt_no: string | null; registered_by: string | null; installment_id: string | null; discrepancy: boolean;
     campaign: { title: string } | null; donor: { full_name: string } | null;
   }[];
   const filtered = Object.values(p).some(Boolean);
-  const total = rows.filter((r) => r.status === 'confirmed').reduce((s, r) => s + r.amount_sek, 0);
+  const total = rows.filter((r) => r.status === 'confirmed' && !r.discrepancy).reduce((s, r) => s + r.amount_sek, 0);
 
   return (
     <div>
@@ -55,7 +56,7 @@ export default async function Transactions({ searchParams }: { searchParams: Pro
         }
       />
 
-      <form className="mb-4 grid gap-2 sm:grid-cols-2 lg:grid-cols-6" method="get">
+      <form className="mb-4 grid gap-2 sm:grid-cols-2 lg:grid-cols-7" method="get">
         <select name="period" defaultValue={p.period ?? ''} className={select} aria-label="Period">
           <option value="">Alla datum</option><option value="today">Idag</option><option value="7">7 dagar</option><option value="30">30 dagar</option>
         </select>
@@ -71,6 +72,7 @@ export default async function Transactions({ searchParams }: { searchParams: Pro
           <option value="">Alla kampanjer</option>
           {(campaigns ?? []).map((c) => <option key={c.id} value={c.id}>{c.title}</option>)}
         </select>
+        <label className="flex items-center gap-2 px-1 text-sm font-semibold text-mosque-ink/70"><input type="checkbox" name="discrepancy" value="1" defaultChecked={p.discrepancy === '1'} />Bara avvikelser</label>
         <input name="q" defaultValue={p.q ?? ''} placeholder="Sök namn eller kvitto" className={select} aria-label="Sök" />
         <div className="flex gap-2">
           <button className="flex-1 rounded-lg bg-mosque-ink px-3 py-2 text-sm font-bold text-white">Filtrera</button>
@@ -88,7 +90,7 @@ export default async function Transactions({ searchParams }: { searchParams: Pro
       ) : (
         <>
           <p className="mb-2 text-sm text-mosque-ink/60" aria-live="polite">
-            {count} transaktioner{(count ?? 0) > rows.length && ` (visar de ${rows.length} senaste)`} · bekräftat i listan: <b className="tabular-nums text-mosque-ink">{fmtSEK(total)}</b>
+            {count} transaktioner{(count ?? 0) > rows.length && ` (visar de ${rows.length} senaste)`} · bekräftat i listan (utan öppna avvikelser): <b className="tabular-nums text-mosque-ink">{fmtSEK(total)}</b>
           </p>
           <Card className="overflow-x-auto p-0">
             <table className="w-full min-w-[820px] text-sm">
@@ -103,7 +105,7 @@ export default async function Transactions({ searchParams }: { searchParams: Pro
                     <td className="p-3">{r.campaign?.title}{r.installment_id && <div className="text-xs text-mosque-ink/50">Löftesbetalning</div>}</td>
                     <td className="p-3">{METHOD_SV[r.method]}{r.receipt_no && <div className="text-xs text-mosque-ink/50">Kvitto {r.receipt_no}</div>}</td>
                     <td className="p-3">{r.display_name ?? 'Anonym'}{r.donor && <div className="text-xs text-mosque-ink/50">{r.donor.full_name}</div>}</td>
-                    <td className="p-3"><Pill tone={TONE[r.status]}>{TX_STATUS_SV[r.status]}</Pill>{r.registered_by && r.status === 'awaiting_approval' && <div className="mt-1 text-xs text-mosque-ink/50">av {names.get(r.registered_by) ?? 'admin'}</div>}</td>
+                    <td className="p-3"><Pill tone={TONE[r.status]}>{TX_STATUS_SV[r.status]}</Pill>{r.discrepancy && <span className="ml-1"><Pill tone="red">Avvikelse</Pill></span>}{r.registered_by && r.status === 'awaiting_approval' && <div className="mt-1 text-xs text-mosque-ink/50">av {names.get(r.registered_by) ?? 'admin'}</div>}</td>
                     <td className="p-3 text-right">{r.status === 'awaiting_approval' && <RowActions id={r.id} own={r.registered_by === user?.id} />}</td>
                   </tr>
                 ))}

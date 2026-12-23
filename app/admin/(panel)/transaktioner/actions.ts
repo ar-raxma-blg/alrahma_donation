@@ -4,6 +4,7 @@ import { mainCollectionId } from '@/lib/admin/main-collection';
 import { stockholmToday } from '@/lib/admin/dates';
 import { randomUUID } from 'crypto';
 import { revalidatePath } from 'next/cache';
+import { headers } from 'next/headers';
 import { z } from 'zod';
 import { writeAudit } from '@/lib/admin/audit';
 import { getAdminUser } from '@/lib/auth';
@@ -152,28 +153,51 @@ export async function decideTransaction(id: string, decision: 'approve' | 'rejec
   return { ok: true };
 }
 
-export async function refundTransaction(id: string, reason: string): Promise<Result> {
+// Refunds are paid back through the bank by staff; the system only RECORDS that (there is no Swish refund call).
+// The database functions re-check role, amount, status and the four-eyes rule; the messages below are theirs.
+const SAFE_ERRORS = new Set(['22023', '42501', 'P0002']);
+const dbMessage = (error: { message: string; code?: string }) => (error.code && SAFE_ERRORS.has(error.code) ? error.message : 'Något gick fel. Försök igen.');
+const callerIp = async () => (await headers()).get('x-forwarded-for')?.split(',')[0]?.trim() ?? null;
+const comment = z.string().trim().min(3, 'Ange en kommentar.').max(500, 'Kommentaren är för lång (högst 500 tecken).');
+const uuid = z.string().uuid();
+
+const manualRefundSchema = z.object({
+  refunded_on: date,
+  amount_sek: z.coerce.number({ error: 'Ange beloppet i hela kronor.' }).int('Ange beloppet i hela kronor.').positive('Beloppet måste vara större än 0 kr.'),
+  comment
+});
+
+export async function registerManualRefund(id: string, input: { refunded_on: string; amount_sek: string | number; comment: string }): Promise<Result> {
+  const user = await getAdminUser('owner');
+  if (!user) return { ok: false, error: 'Bara Owner kan registrera en manuell återbetalning.' };
+  const parsed = manualRefundSchema.safeParse(input);
+  if (!uuid.safeParse(id).success || !parsed.success) return { ok: false, error: parsed.success ? 'Ogiltig transaktion.' : parsed.error.issues[0].message };
+  const { error } = await supabaseAdmin().rpc('register_manual_refund', {
+    p_tx: id, p_actor: user.id, p_refunded_on: parsed.data.refunded_on, p_amount: parsed.data.amount_sek, p_comment: parsed.data.comment, p_ip: await callerIp()
+  });
+  if (error) return { ok: false, error: dbMessage(error) };
+  revalidatePath('/admin', 'layout');
+  return { ok: true };
+}
+
+export async function markDiscrepancy(id: string, text: string): Promise<Result> {
   const user = await getAdminUser();
   if (!user) return { ok: false, error: 'Du är inte inloggad som admin.' };
-  const why = reason.trim();
-  if (why.length < 3) return { ok: false, error: 'Ange en anledning till återbetalningen.' };
+  const c = comment.safeParse(text);
+  if (!uuid.safeParse(id).success || !c.success) return { ok: false, error: c.success ? 'Ogiltig transaktion.' : c.error.issues[0].message };
+  const { error } = await supabaseAdmin().rpc('mark_transaction_discrepancy', { p_tx: id, p_actor: user.id, p_comment: c.data, p_ip: await callerIp() });
+  if (error) return { ok: false, error: dbMessage(error) };
+  revalidatePath('/admin', 'layout');
+  return { ok: true };
+}
 
-  const db = supabaseAdmin();
-  const { data: tx } = await db.from('transactions').select('id, status, amount_sek').eq('id', id).single();
-  if (!tx) return { ok: false, error: 'Transaktionen finns inte.' };
-  if (tx.status !== 'confirmed') return { ok: false, error: 'Bara bekräftade transaktioner kan återbetalas.' };
-
-  const { error } = await db.from('transactions').update({ status: 'refunded', refund_reason: why }).eq('id', id).eq('status', 'confirmed');
-  if (error) return { ok: false, error: error.message };
-
-  await writeAudit({
-    user,
-    action: 'transaction.refund',
-    objectType: 'transaction',
-    objectId: id,
-    objectLabel: `${tx.amount_sek} kr`,
-    changes: { status: { from: 'confirmed', to: 'refunded' }, refund_reason: { from: null, to: why } }
-  });
+export async function resolveDiscrepancy(id: string, text: string): Promise<Result> {
+  const user = await getAdminUser();
+  if (!user) return { ok: false, error: 'Du är inte inloggad som admin.' };
+  const c = comment.safeParse(text);
+  if (!uuid.safeParse(id).success || !c.success) return { ok: false, error: c.success ? 'Ogiltig transaktion.' : c.error.issues[0].message };
+  const { error } = await supabaseAdmin().rpc('resolve_transaction_discrepancy', { p_tx: id, p_actor: user.id, p_comment: c.data, p_ip: await callerIp() });
+  if (error) return { ok: false, error: dbMessage(error) };
   revalidatePath('/admin', 'layout');
   return { ok: true };
 }

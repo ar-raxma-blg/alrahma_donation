@@ -1,22 +1,23 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getAdminUser, requireAdmin } from '@/lib/auth';
 import { supabaseAdmin } from '@/lib/supabase/server';
-import { publicRaised } from '@/lib/homepage';
 import { homepageSchema } from '@/lib/homepage-settings';
 import { revalidatePath } from 'next/cache';
+import { swishCommerceReady } from '@/lib/swish-commerce';
 
-const fields = 'swish_number, paypal_link, card_link, bankgiro, plusgiro, iban, bic, account_holder, bank_name, account_number, swish_qr_url, paypal_qr_url, show_qr_codes, show_bank_transfer, updated_at';
+const fields = 'swish_number, paypal_link, card_link, bankgiro, plusgiro, iban, bic, account_holder, bank_name, account_number, swish_qr_url, paypal_qr_url, show_qr_codes, show_bank_transfer, swish_commerce_enabled, updated_at';
 export async function GET(req: NextRequest) {
   const guard = await requireAdmin(req, 'owner');
   if (guard) return guard;
   const db = supabaseAdmin();
-  const [settings, totals, capabilities] = await Promise.all([
+  const [settings, totals, shown, capabilities] = await Promise.all([
     db.from('campaign_settings').select(fields).eq('id', 'main').single(),
-    db.from('campaign_totals').select('*').eq('id', 'main').single(),
+    db.from('campaign_totals').select('goal_sek, opening_raised_sek, updated_at').eq('id', 'main').single(),
+    db.from('homepage_totals').select('confirmed_sek, raised_sek').single(),
     db.rpc('homepage_qr_uploads_ready')
   ]);
-  if (settings.error || totals.error) return NextResponse.json({ error: 'Kunde inte läsa hemsidans inställningar.' }, { status: 503 });
-  return NextResponse.json({ settings: settings.data, totals: { ...totals.data, displayed_raised_sek: publicRaised(totals.data) }, ready: 'opening_raised_sek' in totals.data, qrReady: !capabilities.error && capabilities.data === true }, { headers: { 'Cache-Control': 'no-store' } });
+  if (settings.error || totals.error || shown.error) return NextResponse.json({ error: 'Kunde inte läsa hemsidans inställningar.' }, { status: 503 });
+  return NextResponse.json({ settings: settings.data, totals: { ...totals.data, raised_sek: Number(shown.data.confirmed_sek), displayed_raised_sek: Number(shown.data.raised_sek) }, ready: 'opening_raised_sek' in totals.data, qrReady: !capabilities.error && capabilities.data === true, swishCommerceReady: swishCommerceReady() }, { headers: { 'Cache-Control': 'no-store' } });
 }
 
 export async function PUT(req: NextRequest) {
@@ -28,6 +29,7 @@ export async function PUT(req: NextRequest) {
   try { input = await req.json(); } catch { return NextResponse.json({ error: 'Ogiltiga uppgifter.' }, { status: 400 }); }
   const parsed = homepageSchema.safeParse(input);
   if (!parsed.success) return NextResponse.json({ error: parsed.error.issues[0].message }, { status: 400 });
+  if (parsed.data.swish_commerce_enabled && !swishCommerceReady()) return NextResponse.json({ error: 'Swish Handel är inte konfigurerat för den här sajten (certifikat/avtal saknas). Kontakta utvecklaren.' }, { status: 400 });
   const { goal_sek, raised_sek, expected_settings_at, expected_totals_at, ...payment } = parsed.data;
   const { error } = await supabaseAdmin().rpc('save_homepage_settings', {
     payment, target_goal: goal_sek, target_raised: raised_sek,

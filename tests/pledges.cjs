@@ -5,7 +5,7 @@ function load(file,mocks){const mod={exports:{}};const code=ts.transpileModule(f
 (async()=>{
  const db=new PGlite();try{
  await db.exec("create role anon; create role authenticated; create role service_role; create schema auth; create table auth.users(id uuid primary key); create function auth.uid() returns uuid language sql as 'select null::uuid'; create schema storage; create table storage.buckets(id text primary key, name text, public boolean); create publication supabase_realtime;");
- await db.exec(fs.readFileSync('supabase/setup.sql','utf8').replace(/create extension if not exists "pgcrypto";/i,''));
+ await require('../scripts/apply-sql.cjs').applySchema(db);
  const A='aaaaaaaa-1111-4111-8111-111111111111',B='bbbbbbbb-2222-4222-8222-222222222222';
  await db.query("insert into auth.users values ($1),($2)",[A,B]);await db.query("insert into admins(user_id,role) values ($1,'owner'),($2,'owner')",[A,B]);
  let actor={id:A,name:'Fixture Admin'};const client=fixtureClient(db);
@@ -29,7 +29,12 @@ function load(file,mocks){const mod={exports:{}};const code=ts.transpileModule(f
  rows=(await client.from('installment_balances').select('*').eq('pledge_id',id).order('seq')).data;assert.equal(rows[0].paid_sek,200);assert.equal(rows[0].outstanding_sek,300);assert.equal(pledgeState('active',rows,'2026-11-12'),'overdue');
  for(const row of rows){actor={id:A,name:'Fixture Admin'};const r=await payment(row.outstanding_sek,row.installment_id);assert.equal(r.ok,true,r.error);actor={id:B,name:'Second Admin'};assert.equal((await txs.decideTransaction(r.id,'approve')).ok,true);}
  rows=(await client.from('installment_balances').select('*').eq('pledge_id',id).order('seq')).data;assert.equal(pledgeState('active',rows,'2026-11-12'),'fulfilled');assert.equal(rows.reduce((n,r)=>n+r.paid_sek,0),1000);
- assert.equal((await txs.refundTransaction(partial.id,'Fixture refund')).ok,true);rows=(await client.from('installment_balances').select('*').eq('pledge_id',id).order('seq')).data;assert.equal(rows[0].outstanding_sek,200);
+ actor={id:A,name:'Fixture Admin'};assert.equal((await txs.markDiscrepancy(partial.id,'Finns inte på kontoutdraget')).ok,true);
+ rows=(await client.from('installment_balances').select('*').eq('pledge_id',id).order('seq')).data;assert.equal(rows[0].paid_sek,300);assert.equal(rows[0].outstanding_sek,200,'discrepancy: the 200 kr is outstanding again');assert.notEqual(pledgeState('active',rows,'2026-11-12'),'fulfilled');
+ assert.equal((await txs.resolveDiscrepancy(partial.id,'Själv')).ok,false,'marker cannot resolve');
+ actor={id:B,name:'Second Admin'};assert.equal((await txs.resolveDiscrepancy(partial.id,'Hittad på kontot')).ok,true);
+ rows=(await client.from('installment_balances').select('*').eq('pledge_id',id).order('seq')).data;assert.equal(rows[0].outstanding_sek,0,'resolved: counts as paid again');assert.equal(pledgeState('active',rows,'2026-11-12'),'fulfilled');actor={id:A,name:'Fixture Admin'};
+ assert.equal((await txs.registerManualRefund(partial.id,{refunded_on:'2026-11-02',amount_sek:200,comment:'Fixture refund'})).ok,true);rows=(await client.from('installment_balances').select('*').eq('pledge_id',id).order('seq')).data;assert.equal(rows[0].outstanding_sek,200);
  assert.equal((await pledges.cancelPledge(id,'Fixture cancellation')).ok,true);assert.equal((await payment(100,rows[0].installment_id)).ok,false);
  assert.equal(pledgeState('active',[],'2026-11-12'),'on_plan');
  assert.ok((await db.query('select count(*) n from audit_log')).rows[0].n>0);

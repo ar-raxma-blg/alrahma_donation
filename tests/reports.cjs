@@ -86,8 +86,8 @@ assert.equal(buildReport(filters, campaigns, [], []).totals.net, 0);
   // Validate against the actual overview view in an isolated PostgreSQL database.
   const db = new PGlite();
   try {
-    await db.exec('create schema storage; create table storage.buckets(id text primary key, name text, public boolean);');
-    await db.exec(fs.readFileSync('supabase/migrations/202610140002_admin_phase1.sql', 'utf8'));
+    await db.exec("create role anon; create role authenticated; create role service_role; create schema auth; create table auth.users(id uuid primary key); create function auth.uid() returns uuid language sql as 'select null::uuid'; create schema storage; create table storage.buckets(id text primary key, name text, public boolean); create publication supabase_realtime;");
+    await require('../scripts/apply-sql.cjs').applySchema(db);
     await db.exec(`insert into campaigns(id,title,slug,goal_sek,fund_type) values ('${A}','Insamling','test-a',10000,'building'), ('${B}','Insamling','test-b',10000,'zakat');`);
     for (const t of transactions) {
       await db.query('insert into transactions(campaign_id,amount_sek,received_on,method,status,approved_by,refund_reason) values ($1,$2,$3,$4,$5,$6,$7)', [t.campaign_id, t.amount_sek, t.received_on, t.method, t.status, B, t.status === 'refunded' ? 'Test' : null]);
