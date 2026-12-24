@@ -16,3 +16,7 @@ next-env.d.ts
 *.key
 *.p12
 certs/
+
+# macOS Finder duplicates
+* 2.*
+* 2
