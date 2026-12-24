@@ -1,18 +1,28 @@
-# Supabase migrations
+# Supabase
 
-The production project is not named in this repository. `setup.sql` has already been applied there; do not run it again. Ask the maintainers which project is current. Local `.env.local` points to it. The historical migration notes below describe the previous project.
+## What is in this folder
 
-For a new, empty project, run `setup.sql` in the Supabase SQL Editor. It contains the ordered migrations, with their transaction boundaries. Run it once. Existing projects apply only unapplied migration files in filename order; ask the maintainers for the private deployment notes.
+| Path | Purpose |
+| --- | --- |
+| `setup.sql` | Snapshot for a **new, empty project only**. One transaction containing `schema.sql`, `rls-policies.sql`, `admins.sql` and the early migrations up to `202611160001_invite_channels.sql`. Never run it on a project that already has data; it has already been applied to the live project. |
+| `schema.sql` | The original tables (donors, donations, payment_plans, consent_log, campaign_totals, ...). Reference only: already part of `setup.sql`. |
+| `rls-policies.sql` | Original Row Level Security policies. Reference only: already part of `setup.sql`. |
+| `admins.sql` | The `admins` allow-list table and its policy. Reference only: already part of `setup.sql`. After a user signs up in Supabase Auth, insert their id into `admins`. |
+| `migrations/` | Everything **after** `setup.sql`, applied by hand in filename order (see below). Single source of truth for later schema changes. |
+| `tests/` | SQL assertions run by `npm test` (`tests/database.cjs`) against an in-memory PostgreSQL (PGlite). They run in rolled-back transactions and never touch a real project. |
 
-For a project that already has the original schema, RLS policies and admins table, run only `migrations/202610100002_registration.sql` inside a transaction. Do not rerun the initial migration.
+## Applying changes
 
-The application also needs `SUPABASE_SECRET_KEY` in the ignored `.env.local`. The public key cannot apply SQL or call the registration function. Never put the secret in a NEXT_PUBLIC variable.
+- **New project:** run `setup.sql` once in the SQL Editor, then each file in `migrations/` in filename order.
+- **Existing project:** run only the migration files that project has not had yet, in filename order. Back up first, run each inside `begin; ... commit;`, then record it with `supabase migration repair`. Migrations are written to be safe to run twice.
+- Do not edit a migration that has been applied; add a new file instead.
+- `scripts/apply-sql.cjs` applies `setup.sql` plus every migration to a test database, so the tests exercise the same order.
 
-Registration now calls `register_donation(payload)` from the server. The function stores donor details, consent evidence and the pending pledge together. It generates a unique AR reference. Monthly amounts are total pledges and must divide evenly over 2, 6 or 12 months. Payment verification remains manual.
+The production project is not named in this repository; ask the maintainers which project is current. The app needs `SUPABASE_SECRET_KEY` (server-only) in `.env.local`; the publishable key cannot apply SQL or call the privileged functions. Never put the secret in a `NEXT_PUBLIC_` variable.
 
-Each submission has a separate donor record. Email is no longer unique: an unauthenticated caller must not overwrite an existing donor's details or preferences. CSV donor imports now insert records rather than update records by email.
+Deployment steps (env vars, Swish certificate, pg_cron reconcile job, Preview vs Production) are in the root `README.md`.
 
-Public name display is opt-in. Anonymous registrations store Anonymous in the pledge display name. Contact details and references stay private. Public clients read the public_donations view; the donations table is removed from Realtime publication because whole-row events include private columns.
+## Registration, privacy and notification notes
 
 Validation before deployment:
 - Submit one-time Swish and bank-transfer pledges and a divisible monthly pledge.
@@ -35,7 +45,7 @@ New eligible pledges and verified payments create queue entries transactionally.
 
 Admin > WhatsApp-aviseringar shows previews and delivery status. Reminder preparation is available to admins and the protected cron endpoint. One-time pledges wait seven days; monthly reminders wait seven days after a configured installment due date. Migrations 004–006 add verified installment recording, explicit first due dates, one reminder per unpaid installment, and pause/opt-out controls. See the handoff for deployment and template approval.
 
-Sending is disabled by default through environment flags. The sender rechecks consent and payment status, claims queued rows, and stores provider message IDs. The signed webhook records delivery separately from provider acceptance. See DEPLOYMENT_HANDOFF.md for the remaining hosting, database, Meta template approval and scheduling steps.
+Sending is disabled by default through environment flags. The sender rechecks consent and payment status, claims queued rows, and stores provider message IDs. The signed webhook records delivery separately from provider acceptance. See README.md for the remaining hosting, database, Meta template approval and scheduling steps.
 
 Tests: `supabase/tests/notifications.sql` runs fixture assertions in a rolled-back transaction, without sending messages or retaining test donor data.
 
@@ -51,7 +61,7 @@ Test: `node tests/whatsapp-webhook.cjs` (no messages sent).
 
 Utskick now uses a separate BroadcastPanel, provider adapters in lib/broadcast.ts and shared contact eligibility in lib/communication.ts. Missing provider credentials block sending; there are no simulated successes. Provider acceptance is recorded separately from delivery, which requires future delivery callbacks.
 
-Configure Twilio for SMS and Resend with a verified sender for email using the variables in .env.example. WhatsApp stays disabled unless WHATSAPP_ENABLED=true and its credentials and Graph API version are configured after Meta access is restored.
+Configure 46elks for SMS and Resend with a verified sender for email using the variables in .env.example. WhatsApp stays disabled unless WHATSAPP_ENABLED=true and its credentials and Graph API version are configured after Meta access is restored.
 
 For WhatsApp broadcasts, import an approved, static Meta template into notification_templates with its exact body, language, provider_name and provider_language; set approval_status=approved only after Meta approval. Variable-based donation templates are handled by the existing pledge queue, not Utskick. The selected template language must match the donor's language. SMS and email use the message composer.
 

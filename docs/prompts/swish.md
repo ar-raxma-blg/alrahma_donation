@@ -77,7 +77,7 @@ Validate them with zod **lazily**, only when Swish is enabled. A missing or inva
    - `sanitizeMessage(text)`: max 50 characters, allowed characters only, emoji stripped
    - `mapStatus(status)`: `PAID` → `confirmed`, `DECLINED`/`ERROR` → `failed`, `CANCELLED` → `cancelled`, `CREATED` → `pending`
 4. **Certificate expiry check:** parse the client certificate's `notAfter` date with `crypto.X509Certificate`. Show it on Inställningar → Kopplingar ("Certifikat giltigt till …"). Warn on Kopplingar and in logs at **90, 30 and 7 days** before expiry. Certificates are valid for **5 years**, so the renewal is easy to forget.
-5. **Certificate creation (document in `DEPLOYMENT_HANDOFF.md`):** the private key **must be RSA 4096**, otherwise Swish Certificate Management rejects the CSR:
+5. **Certificate creation (document in `README.md`):** the private key **must be RSA 4096**, otherwise Swish Certificate Management rejects the CSR:
 ```bash
 openssl genrsa -out swish-prod.key 4096
 openssl req -new -key swish-prod.key -out swish-prod.csr -subj "/CN=Masjid Al Rahma Swish/O=Masjid Al Rahma/C=SE"
@@ -128,7 +128,7 @@ openssl req -new -key swish-prod.key -out swish-prod.csr -subj "/CN=Masjid Al Ra
    - queue a thank-you only if the donor consented
 6. Totals must update via the existing single totals function, so the dashboard and the tracker show the **same** number (`npm run check:totals` = 0).
 7. Return 200 quickly. On an internal error return 500, so Swish retries.
-8. **IP filtering:** add a Vercel Firewall rule allowing Swish's published callback IP ranges for this path (get them from the Swish docs). Document the rule in `DEPLOYMENT_HANDOFF.md`.
+8. **IP filtering:** add a Vercel Firewall rule allowing Swish's published callback IP ranges for this path (get them from the Swish docs). Document the rule in `README.md`.
 
 **Checklist:** an MSS payment becomes `confirmed` within about 10 s; a replayed callback changes nothing; a forged callback (wrong token or identifier) is rejected; a body saying PAID while the GET says CREATED does **not** confirm.
 
@@ -161,7 +161,7 @@ openssl req -new -key swish-prod.key -out swish-prod.csr -subj "/CN=Masjid Al Ra
    - If the mosque wants a number people can type manually ("Swisha till …"), that must be a **separate Swish Företag / 90-number**. Its payments come via the bank (step 09), not this API.
    - Check the footer, the public tracker, the Betalsätt settings and old static QR codes, and remove the 123-number wherever it appears.
 3. **Branding:** use the official Swish logo and button assets from Swish's brand guidelines. Don't recolour, stretch or redraw them; follow the clear-space rules. Label the button "Swisha" or "Betala med Swish".
-4. Update `DEPLOYMENT_HANDOFF.md` with:
+4. Update `README.md` with:
    - the variables
    - how to base64-encode the certificates
    - the IP-filter rule

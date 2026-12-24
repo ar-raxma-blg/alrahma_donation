@@ -23,17 +23,14 @@ UUID dependency on 11.1.1 (the CommonJS-compatible patched release). Recheck
 cover the UUID override. Cookies, headers and route/search parameters use
 the asynchronous Next.js 15 APIs.
 
-The supplied project URL and publishable key are configured in the ignored
-`.env.local` file. The URL was corrected from `.supabase.coo` to `.supabase.co`.
-To finish the initial database setup, run `supabase/setup.sql` once in your
-Supabase project's SQL Editor (it combines the three scripts below). Then add
-your server-only secret key to `SUPABASE_SECRET_KEY` in `.env.local` and create
-the admin user described below. The publishable key cannot create tables or
-perform the privileged operations used by the registration and admin routes.
+Database setup is described in `supabase/README.md` (`setup.sql` is for a new,
+empty project only; later changes are the files in `supabase/migrations/`).
+Add your server-only secret key to `SUPABASE_SECRET_KEY` in `.env.local` and
+create the admin user described below.
 
 1. `npm install`
-2. Create a Supabase project. In the SQL editor, run in order:
-   `supabase/schema.sql` → `supabase/rls-policies.sql` → `supabase/admins.sql`.
+2. Create a Supabase project. In the SQL Editor run `supabase/setup.sql` once,
+   then every file in `supabase/migrations/` in filename order.
 3. Enable email/password auth in Supabase Auth, create your first admin user,
    then insert a row into `admins` with that user's id.
 4. Copy `.env.example` to `.env.local` and fill in the Supabase
@@ -43,6 +40,103 @@ perform the privileged operations used by the registration and admin routes.
 5. `npm run dev` — tracker at `/`, admin at `/admin` (redirects to
    `/admin/login` until you sign in).
 6. Deploy to Vercel (or any Next.js host); add the same env vars there.
+
+## Deployment and operations
+
+### Environments
+
+| | Preview (branches, `*.vercel.app`) | Production (custom domain) |
+| --- | --- | --- |
+| Database | a test Supabase project | the live Supabase project |
+| Swish | `SWISH_ENV=test`, Swish's test certificate (simulator, MSS) | `SWISH_ENV=production`, our own certificate |
+| Real money | never | only here |
+
+Real Swish payments only run on the custom domain in Vercel Production. Vercel Deployment
+Protection answers 401 to Swish's callback on previews and may do so on `*.vercel.app`, so a
+payment would be taken but never confirmed. The donate route therefore refuses to create a payment
+(logs `[swish] betalning nekad: <reason>` and shows the donor a generic message) when
+`SWISH_ENV=production` and either `VERCEL_ENV` is not `production` or `CALLBACK_BASE_URL` is a
+`*.vercel.app` host. Production: `CALLBACK_BASE_URL=https://donera2.alrahmaborlange.se`.
+
+### Environment variables
+
+`.env.example` lists every variable the code reads, with a comment per Swish variable. Set the same
+variables in Vercel for each environment. Server-only secrets (`SUPABASE_SECRET_KEY`, `CRON_SECRET`,
+all `SWISH_*`, provider keys) must never get a `NEXT_PUBLIC_` prefix. **The production Swish
+certificate and key live only in Vercel Production, never in `.env.local`.** Swish settings are
+validated only when `INTEGRATION_SWISH_COMMERCE=true`; errors name the variable, never its value.
+WhatsApp stays off (`WHATSAPP_ENABLED=false`, `WHATSAPP_NOTIFICATIONS_ENABLED=false`).
+
+### Database migrations
+
+Migrations are run by hand in the Supabase SQL Editor, in filename order (back up first, wrap in
+`begin; ... commit;`, then `supabase migration repair`). Deploy the app **after** the migration it
+needs, because the admin pages read the new columns. After a migration check
+`select public.check_totals();`: every `*_diff` must be 0. See `supabase/README.md`.
+
+### Swish certificate (production)
+
+Certificate Point of Contact (CPOC): _name, phone and email of the board member who receives Swish's
+certificate mails: to be filled in by the board before go-live._ Certificates are valid for **5 years**;
+the app warns in the server log 90, 30 and 7 days before expiry. Put the expiry date in the board calendar.
+
+The private key **must be RSA 4096**, otherwise Swish Certificate Management rejects the request:
+
+```bash
+openssl genrsa -out swish-prod.key 4096
+openssl req -new -key swish-prod.key -out swish-prod.csr -subj "/CN=Masjid Al Rahma Swish/O=Masjid Al Rahma/C=SE"
+```
+
+1. Upload `swish-prod.csr` in Swish Certificate Management and download the signed PEM certificate.
+2. Base64-encode both files on one line and store them as environment variables in Vercel Production:
+   ```bash
+   base64 -i swish-prod.pem | tr -d '\n'   # -> SWISH_CERT_PEM_BASE64
+   base64 -i swish-prod.key | tr -d '\n'   # -> SWISH_KEY_PEM_BASE64
+   ```
+3. Keep `swish-prod.key` out of git (`*.key`, `*.pem`, `*.p12` and `certs/` are ignored), chat and email.
+   Store it in the password manager and in Vercel only.
+
+**Test against the Swish simulator (MSS):** use Swish's test certificate
+(`Swish_Merchant_TestCertificate_1234679304`, passphrase `swish`), payee `1234679304`,
+`SWISH_ENV=test` and Swish's TLS root CA in `SWISH_CA_PEM_BASE64`. `npm run swish:ping` reads the
+`SWISH_*` variables from `.env.local` and expects a Swish HTTP status (for example 404) without a TLS
+error, which proves mutual TLS works. Production needs `SWISH_PING_ALLOW_PRODUCTION=true`. Do not
+paste its output anywhere that could contain secrets.
+
+### Reconcile job (Supabase pg_cron, not Vercel)
+
+Vercel Hobby only allows daily crons, so Supabase calls `/api/cron/swish-reconcile` every 5 minutes.
+It re-checks Swish payments whose callback never arrived and closes requests still pending after
+15 minutes (a late PAID still wins). Set it up once **per Supabase project** where Swish is on.
+The secret lives in Supabase Vault, never in the repo; `CRON_SECRET` is the same value as in Vercel.
+
+```sql
+create extension if not exists pg_cron;
+create extension if not exists pg_net;
+select vault.create_secret('<CRON_SECRET>', 'cron_secret');
+
+select cron.schedule('swish-reconcile', '*/5 * * * *', $$
+  select net.http_get(
+    url := 'https://<domain>/api/cron/swish-reconcile',
+    headers := jsonb_build_object('Authorization', 'Bearer ' ||
+      (select decrypted_secret from vault.decrypted_secrets where name = 'cron_secret')),
+    timeout_milliseconds := 60000);
+$$);
+```
+
+Check with `select * from cron.job_run_details order by start_time desc limit 5;` and
+`select status_code, content from net._http_response order by created desc limit 5;` (expect 200).
+Stop it with `select cron.unschedule('swish-reconcile');`. If Swish is off the route answers
+`{"disabled":true}`. The WhatsApp job `/api/cron/whatsapp` is deliberately not scheduled.
+
+### Manual refunds and discrepancies
+
+Refunds are **never** sent to Swish. Staff pay the money back through the bank and then record it:
+Transaktioner → the payment → "Registrera manuell återbetalning" (Owner only; date, whole amount,
+comment; the whole gift leaves the total). "Markera avvikelse" (any admin) is for "Swish says PAID but
+the money is not on the bank statement": the payment stops counting until a **different** admin resolves
+it with a comment (enforced in the database). It also counts as unpaid on a pledge instalment, and
+pledge reminders keep going until it is resolved. Everything is written to `audit_log`.
 
 ## Data model
 
@@ -211,13 +305,12 @@ database migration is introduced.
   when ready; today amounts are entered/confirmed manually or via the pending
   → approve flow. The Swish QR shown in admin Settings is a deterministic
   placeholder pattern, not a real scannable code — generating one requires a
-  Swish Handel merchant certificate (`SWISH_MERCHANT_ID`/`SWISH_CERT_PATH` in
-  `.env.example`) and Swish's own QR image API.
+  Swish Handel merchant certificate (see "Swish certificate" above) and Swish's own QR image API.
 - Recurring `payment_plans` installments are not yet auto-charged; the admin
   Payment plans tab tracks progress (`installments_paid`) for manual
   reconciliation until a billing provider is connected.
 - SMS/email broadcast (`app/api/admin/broadcast/route.ts`) runs in simulated
-  mode until Twilio/Resend env vars are set (see "Wiring a real SMS/email
+  mode until the 46elks/Resend env vars are set (see "Wiring a real SMS/email
   provider" above) — until then it's fully functional UI + audit log, but no
   message actually leaves the server.
 - CSV import now validates each row (name/amount/email presence, amount
@@ -241,15 +334,13 @@ includes a skip-to-content link. The public tracker and supporter form share
 `PublicHeader`; login and privacy use the same brand colors and spacing.
 
 **Set up the database.** `supabase/migrations/` is the single source of truth.
-Fresh project: run `supabase/setup.sql` once (it contains every migration).
+Fresh project: run `supabase/setup.sql` once, then every file in `migrations/` in filename order.
 Existing project: apply only the migration files you haven't run, in filename
 order. The admin rebuild adds:
 
 1. `202610140001_payment_settings.sql` — bank rows, card link, uploaded QR images, PayPal placeholder.
 2. `202610140002_admin_phase1.sql` — enums, tables, totals views, RLS, append-only audit log.
 3. `202610140003_admin_phase2.sql` — receipt uniqueness, import batches.
-4. `supabase/seed/admin_phase1_example_data.sql` — optional example data (2 campaigns, 5 donors,
-   3 pledges, 20 transactions). The file ends with the statements to remove it.
 
 These are new tables. The legacy tables (`donations`, `donors`,
 `payment_plans`, `campaign_settings`) are untouched and still power the public
