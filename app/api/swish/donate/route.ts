@@ -7,6 +7,7 @@ import { createPaymentRequest, SwishError } from '@/lib/swish/client';
 import { newInstructionId, newPayeeReference, normalizeMobile, sanitizeMessage, sha256, toSwishAmount } from '@/lib/swish/utils';
 import { logSwishFailure } from '@/lib/swish/diagnostics';
 import { mcommerceResponse } from '@/lib/swish/mcommerce';
+import { createLimiter, IP_MAX, IP_WINDOW_MS, newSessionCookie, readSession, SESSION_COOKIE, SESSION_MAX_STARTS, SESSION_WINDOW_MS, sessionCookieOptions, sessionHash } from '@/lib/swish/session';
 import crypto from 'crypto';
 
 export const runtime = 'nodejs';
@@ -20,14 +21,10 @@ const schema = z.object({
   showName: z.boolean().optional()
 });
 
-// Best-effort per-IP limit (per server instance), same approach as /api/register.
-const hits = new Map<string, number[]>();
-function limited(key: string, max = 10, windowMs = 60_000) {
-  const now = Date.now();
-  const recent = (hits.get(key) ?? []).filter(t => now - t < windowMs);
-  recent.push(now); hits.set(key, recent);
-  return recent.length > max;
-}
+// Per-IP limit: 100 per 10 min (shared Wi-Fi at events), best effort per server instance. The real per-person limits are
+// per phone number (e-commerce) and per signed session cookie (M-commerce, counted in the database).
+const limited = createLimiter();
+const refuse = (scope: 'ip' | 'session' | 'phone') => { console.error('[swish] create refused', { reason: 'rate_limited', scope }); return fail('För många försök. Vänta en stund.', 429); };
 
 const fail = (error: string, status: number) => NextResponse.json({ error }, { status, headers: { 'Cache-Control': 'no-store' } });
 
@@ -42,7 +39,7 @@ export async function POST(req: NextRequest) {
   const origin = req.headers.get('origin');
   if (origin && origin !== req.nextUrl.origin) { console.error('[swish] create refused', { reason: 'origin mismatch', originHost: new URL(origin, 'http://x').host, expectedHost: req.nextUrl.host }); return fail('Ogiltig förfrågan.', 403); }
   const ip = req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || 'unknown';
-  if (limited(ip)) { console.error('[swish] create refused', { reason: 'per-IP rate limit' }); return fail('För många försök. Vänta en stund.', 429); }
+  if (limited(`ip:${ip}`, IP_MAX, IP_WINDOW_MS)) return refuse('ip');
 
   let body; try { body = await req.json(); } catch { console.error('[swish] create refused', { reason: 'invalid JSON body' }); return fail('Ogiltiga uppgifter.', 400); }
   const parsed = schema.safeParse(body);
@@ -50,9 +47,23 @@ export async function POST(req: NextRequest) {
   const { amountKr, flow, payerPhone, donorName, showName } = parsed.data;
   const mcommerce = flow === 'mcommerce';
 
-  // M-commerce (app switch) has no number to rate-limit on, so it gets a tighter per-IP bucket of its own.
   if (mcommerce && payerPhone) { console.error('[swish] create refused', { reason: 'mcommerce request carried a phone number' }); return fail('Ogiltiga uppgifter.', 400); }
-  if (mcommerce && limited(`m:${ip}`, 5, 10 * 60_000)) { console.error('[swish] create refused', { reason: 'per-IP rate limit (mcommerce)' }); return fail('För många försök. Vänta en stund.', 429); }
+  // M-commerce has no number to limit on: max 3 started payments per 10 min per signed session cookie.
+  // Counted in swish_payments (so it holds across server instances); the hash of the session id is kept in
+  // payer_phone_hash, which is null for M-commerce, so no migration is needed.
+  let sessionId = mcommerce ? readSession(req.cookies.get(SESSION_COOKIE)?.value) : null;
+  const newCookie = mcommerce && !sessionId ? newSessionCookie() : null;
+  if (newCookie) sessionId = newCookie.id;
+  const sessionKey = sessionId ? sessionHash(sessionId) : null;
+  if (mcommerce && sessionKey) {
+    const since = new Date(Date.now() - SESSION_WINDOW_MS).toISOString();
+    const { count } = await db.from('swish_payments').select('id', { count: 'exact', head: true }).eq('payer_phone_hash', sessionKey).gte('created_at', since);
+    if ((count ?? 0) >= SESSION_MAX_STARTS) {
+      const res = refuse('session');
+      if (newCookie) res.cookies.set(SESSION_COOKIE, newCookie.value, sessionCookieOptions());
+      return res;
+    }
+  }
   // E-commerce (push to a phone) needs the donor's own number. No number and no explicit mcommerce flow is refused.
   let payerAlias: string | undefined, phoneHash: string | null = null;
   if (!mcommerce && !payerPhone) { console.error('[swish] create refused', { reason: 'ecommerce request without a phone number' }); return fail('Ange ett giltigt svenskt mobilnummer.', 400); }
@@ -62,7 +73,7 @@ export async function POST(req: NextRequest) {
     phoneHash = sha256(payerAlias);
     const since = new Date(Date.now() - 3600_000).toISOString();
     const { count } = await db.from('swish_payments').select('id', { count: 'exact', head: true }).eq('payer_phone_hash', phoneHash).neq('status', 'failed').gte('created_at', since);
-    if ((count ?? 0) >= 3) { console.error('[swish] create refused', { reason: 'per-number limit (3/hour)' }); return fail('För många försök med det här numret. Vänta en stund.', 429); }
+    if ((count ?? 0) >= 3) return refuse('phone');
   }
 
   const alias = process.env.SWISH_PAYEE_ALIAS;
@@ -92,7 +103,7 @@ export async function POST(req: NextRequest) {
   const reference = newPayeeReference();
   const { data: payment, error: pErr } = await db.from('swish_payments').insert({
     donation_id: donation.id, instruction_id: instructionId, payee_reference: reference,
-    callback_id_hash: sha256(callbackIdentifier), payer_phone_hash: phoneHash, amount_sek: amountKr
+    callback_id_hash: sha256(callbackIdentifier), payer_phone_hash: phoneHash ?? sessionKey, amount_sek: amountKr
   }).select('id').single();
   if (pErr || !payment) {
     console.error('[swish] create failed', { reason: 'could not insert swish_payments', dbCode: pErr?.code, dbMessage: pErr?.message });
@@ -111,7 +122,9 @@ export async function POST(req: NextRequest) {
     if (payerAlias) return NextResponse.json({ id: donation.id, donationId: donation.id, next: { type: 'phone' } }, { headers: { 'Cache-Control': 'no-store' } });
     // The token is only ever returned to the donor's browser. It is never logged or stored.
     if (!token) throw new SwishError(0, 'NO_TOKEN');
-    return NextResponse.json(mcommerceResponse(donation.id, token), { headers: { 'Cache-Control': 'no-store' } });
+    const ok = NextResponse.json(mcommerceResponse(donation.id, token), { headers: { 'Cache-Control': 'no-store' } });
+    if (newCookie) ok.cookies.set(SESSION_COOKIE, newCookie.value, sessionCookieOptions());
+    return ok;
   } catch (e) {
     logSwishFailure({ err: e, callbackUrl: `${baseUrl}/api/swish/callback/[token]`, payerAlias });
     const code = e instanceof SwishError ? e.errorCode ?? String(e.status) : 'UNKNOWN';
