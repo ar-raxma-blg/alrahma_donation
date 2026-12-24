@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { supabaseAdmin } from '@/lib/supabase/server';
 import { requireAdmin } from '@/lib/auth';
+import { revalidatePath } from 'next/cache';
 
 // Admin-only: read or update the payment accounts shown to donors
 // (Swish number, Bankgiro, IBAN). Single row, id='main'.
@@ -57,5 +58,7 @@ export async function PUT(req: NextRequest) {
       .eq('id', 'main');
     if (goalError) return NextResponse.json({ error: goalError.message }, { status: 500 });
   }
+  // The home page is ISR (30 s): publish pause state, goal and payment details at once.
+  revalidatePath('/'); revalidatePath('/supporter');
   return NextResponse.json({ settings: { ...data, goal_sek: goal > 0 ? goal : undefined } });
 }

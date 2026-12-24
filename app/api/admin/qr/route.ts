@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { supabaseAdmin } from '@/lib/supabase/server';
 import { requireAdmin } from '@/lib/auth';
+import { revalidatePath } from 'next/cache';
 
 // Admin-only: upload (POST, multipart: kind + file) or remove (DELETE ?kind=)
 // your own Swish / PayPal QR image. Files live in the public "qr-codes"
@@ -31,6 +32,7 @@ export async function POST(req: NextRequest) {
   const url = supabase.storage.from('qr-codes').getPublicUrl(path).data.publicUrl;
   const { error } = await supabase.from('campaign_settings').update({ [COLUMN[kind]]: url, updated_at: new Date().toISOString() }).eq('id', 'main');
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+  revalidatePath('/');
   return NextResponse.json({ url });
 }
 
@@ -44,5 +46,6 @@ export async function DELETE(req: NextRequest) {
   const supabase = supabaseAdmin();
   const { error } = await supabase.from('campaign_settings').update({ [COLUMN[kind]]: '', updated_at: new Date().toISOString() }).eq('id', 'main');
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+  revalidatePath('/');
   return NextResponse.json({ ok: true });
 }
