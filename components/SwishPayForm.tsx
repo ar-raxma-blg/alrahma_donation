@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Lang } from '@/lib/types';
 import SwishLogo from './SwishLogo';
 import { useT } from '@/components/TranslationProvider';
+import { armOpenFallback, buildSwishAppUrl, detectDevice, type Device } from '@/lib/swish/mcommerce';
 
 // Normalise 07xxxxxxxx / +467xxxxxxxx / 467xxxxxxxx to 467xxxxxxxx; null if not a Swedish mobile.
 export function normalizeSwishPhone(raw: string): string | null {
@@ -32,6 +33,16 @@ export default function SwishPayForm({ lang }: { lang: Lang }) {
   const [donationId, setDonationId] = useState<string | null>(null);
   const [paidAmount, setPaidAmount] = useState(0);
   const started = useRef(0);
+  // Mobile: "Öppna Swish" (app switch, no number). Desktop and in-app browsers: the phone-number flow.
+  const [device, setDevice] = useState<Device>('desktop');
+  const [usePhone, setUsePhone] = useState(true);
+  const [notOpened, setNotOpened] = useState(false);
+  const cancelFallback = useRef<() => void>(() => {});
+  useEffect(() => {
+    const d = detectDevice(navigator.userAgent);
+    setDevice(d); setUsePhone(d !== 'mobile');
+    return () => cancelFallback.current();
+  }, []);
 
   useEffect(() => {
     if (phase !== 'waiting' || !donationId) return;
@@ -52,22 +63,42 @@ export default function SwishPayForm({ lang }: { lang: Lang }) {
     return () => { stop = true; clearTimeout(timer); };
   }, [phase, donationId]);
 
+  // Runs only from the donor's tap on the button. M-commerce: no number, the server returns { id, token } and we
+  // switch to the Swish app in this same click flow.
   async function submit(e: React.FormEvent) {
     e.preventDefault();
+    const appFlow = !usePhone;
     const n = Number(amount);
     const next: typeof errors = {};
     if (!/^\d+$/.test(amount.trim()) || n < 10 || n > 100000) next.amount = t(lang, 'swishAmountErr');
-    const normalized = normalizeSwishPhone(phone);
-    if (!normalized) next.phone = t(lang, 'swishPhoneErr');
+    const normalized = appFlow ? null : normalizeSwishPhone(phone);
+    if (!appFlow && !normalized) next.phone = t(lang, 'swishPhoneErr');
     setErrors(next);
     if (next.amount || next.phone || phase === 'starting') return;
 
+    cancelFallback.current(); setNotOpened(false);
     setPhase('starting');
     try {
-      const res = await fetch('/api/swish/donate', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ amountKr: n, payerPhone: normalized, ...(name.trim() ? { donorName: name.trim(), showName: true } : {}) }) });
+      const who = name.trim() ? { donorName: name.trim(), showName: true } : {};
+      const payload = appFlow ? { amountKr: n, flow: 'mcommerce', ...who } : { amountKr: n, flow: 'ecommerce', payerPhone: normalized, ...who };
+      const res = await fetch('/api/swish/donate', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
       const body = await res.json().catch(() => ({}));
-      if (!res.ok || !body.donationId) { setErrors({ form: body.error || t(lang, 'swishStartErr') }); setPhase('idle'); return; }
-      setPaidAmount(n); setDonationId(body.donationId); started.current = Date.now(); setPhase('waiting');
+      const id: string | undefined = body.id ?? body.donationId;
+      if (!res.ok || !id || (appFlow && typeof body.token !== 'string')) { setErrors({ form: body.error || t(lang, 'swishStartErr') }); setPhase('idle'); return; }
+      setPaidAmount(n); setDonationId(id); started.current = Date.now(); setPhase('waiting');
+      if (appFlow) {
+        cancelFallback.current = armOpenFallback({
+          isVisible: () => document.visibilityState === 'visible',
+          onHidden: cb => {
+            const onVis = () => { if (document.visibilityState === 'hidden') cb(); };
+            document.addEventListener('visibilitychange', onVis); window.addEventListener('pagehide', cb);
+            return () => { document.removeEventListener('visibilitychange', onVis); window.removeEventListener('pagehide', cb); };
+          },
+          setTimer: (cb, ms) => window.setTimeout(cb, ms),
+          clearTimer: h => window.clearTimeout(h as number)
+        }, () => { setNotOpened(true); setPhase('idle'); });
+        window.location.href = buildSwishAppUrl(body.token, id, window.location.origin);
+      }
     } catch {
       setErrors({ form: t(lang, 'swishStartErr') }); setPhase('idle');
     }
@@ -119,14 +150,24 @@ export default function SwishPayForm({ lang }: { lang: Lang }) {
         {errors.amount && <p id="swish-amount-err" role="alert" className="mt-2 text-sm text-red-300">{errors.amount}</p>}
       </div>
 
-      <div className="mt-5">
+      {device === 'inapp' && <p role="note" className="mt-5 rounded-xl border border-mosque-goldLight/40 bg-mosque-goldLight/10 p-3 text-sm font-semibold text-white">{t(lang, 'swishInAppHint')}</p>}
+      {notOpened && (
+        <div role="alert" className="mt-5 rounded-xl border border-mosque-goldLight/40 bg-mosque-goldLight/10 p-3 text-sm text-white">
+          <p className="font-bold">{t(lang, 'swishNotOpened')}</p>
+          <p className="mt-1">{t(lang, 'swishNotOpenedHint')}</p>
+          <button type="submit" disabled={phase === 'starting'} className="mt-3 inline-flex min-h-[44px] w-full items-center justify-center rounded-xl bg-mosque-goldLight px-4 text-sm font-extrabold text-mosque-deep hover:brightness-110 disabled:opacity-60">{t(lang, 'swishRetry')}</button>
+          <button type="button" onClick={() => { setUsePhone(true); setNotOpened(false); }} className="mt-2 inline-flex min-h-[44px] w-full items-center justify-center rounded-xl border border-white/20 px-4 text-sm font-bold text-white hover:border-white/40">{t(lang, 'swishUsePhone')}</button>
+        </div>
+      )}
+
+      {usePhone && <div className="mt-5">
         <label htmlFor="swish-phone" className={label}>{t(lang, 'swishPhone')}</label>
         <div className={box(errors.phone)}>
           <span aria-hidden className="me-2 text-lg">📱</span>
           <input id="swish-phone" type="tel" inputMode="tel" autoComplete="tel" placeholder="070 123 45 67" value={phone} onChange={e => setPhone(e.target.value)} aria-invalid={!!errors.phone} aria-describedby="swish-phone-msg" className={input} dir="ltr" />
         </div>
         <p id="swish-phone-msg" role={errors.phone ? 'alert' : undefined} className={`mt-2 text-sm ${errors.phone ? 'text-red-300' : 'text-mosque-muted'}`}>{errors.phone || t(lang, 'swishPhoneHint')}</p>
-      </div>
+      </div>}
 
       <div className="mt-5">
         <label htmlFor="swish-name" className={label}>{t(lang, 'swishName')}</label>
@@ -138,8 +179,13 @@ export default function SwishPayForm({ lang }: { lang: Lang }) {
 
       <button type="submit" disabled={phase === 'starting'} className="mt-6 inline-flex min-h-[56px] w-full items-center justify-center gap-3 rounded-2xl bg-white px-5 text-lg font-extrabold text-[#1a1a1a] shadow-lg shadow-black/30 transition hover:brightness-95 active:scale-[0.99] disabled:opacity-60">
         <SwishLogo className="h-9 w-auto" />
-        {t(lang, 'swishPay')}
+        {usePhone ? t(lang, 'swishPay') : t(lang, 'swishOpenApp')}
       </button>
+      {device === 'mobile' && (
+        <button type="button" onClick={() => { setUsePhone(u => !u); setNotOpened(false); setErrors({}); }} className="mt-3 w-full text-center text-sm font-semibold text-mosque-muted underline underline-offset-4 hover:text-white">
+          {usePhone ? t(lang, 'swishUseApp') : t(lang, 'swishUsePhone')}
+        </button>
+      )}
       {errors.form && <p role="alert" className="mt-3 text-center text-sm text-mosque-goldLight">{errors.form}</p>}
     </form>
   );

@@ -6,12 +6,15 @@ import { swishProductionBlock } from '@/lib/swish/guard';
 import { createPaymentRequest, SwishError } from '@/lib/swish/client';
 import { newInstructionId, newPayeeReference, normalizeMobile, sanitizeMessage, sha256, toSwishAmount } from '@/lib/swish/utils';
 import { logSwishFailure } from '@/lib/swish/diagnostics';
+import { mcommerceResponse } from '@/lib/swish/mcommerce';
 import crypto from 'crypto';
 
 export const runtime = 'nodejs';
 
 const schema = z.object({
   amountKr: z.number().int('Ange hela kronor.').min(10, 'Lägsta belopp är 10 kr.').max(100000, 'Högsta belopp är 100 000 kr.'),
+  // 'mcommerce' = app switch on the donor's phone (no number); anything else = e-commerce, the donor types a number.
+  flow: z.enum(['mcommerce', 'ecommerce']).optional(),
   payerPhone: z.string().trim().max(20).optional(),
   donorName: z.string().trim().max(60).optional(),
   showName: z.boolean().optional()
@@ -19,11 +22,11 @@ const schema = z.object({
 
 // Best-effort per-IP limit (per server instance), same approach as /api/register.
 const hits = new Map<string, number[]>();
-function limited(ip: string) {
+function limited(key: string, max = 10, windowMs = 60_000) {
   const now = Date.now();
-  const recent = (hits.get(ip) ?? []).filter(t => now - t < 60_000);
-  recent.push(now); hits.set(ip, recent);
-  return recent.length > 10;
+  const recent = (hits.get(key) ?? []).filter(t => now - t < windowMs);
+  recent.push(now); hits.set(key, recent);
+  return recent.length > max;
 }
 
 const fail = (error: string, status: number) => NextResponse.json({ error }, { status, headers: { 'Cache-Control': 'no-store' } });
@@ -44,10 +47,15 @@ export async function POST(req: NextRequest) {
   let body; try { body = await req.json(); } catch { console.error('[swish] create refused', { reason: 'invalid JSON body' }); return fail('Ogiltiga uppgifter.', 400); }
   const parsed = schema.safeParse(body);
   if (!parsed.success) { console.error('[swish] create refused', { reason: 'validation failed', field: parsed.error.issues[0].path.join('.'), message: parsed.error.issues[0].message }); return fail(parsed.error.issues[0].message, 400); }
-  const { amountKr, payerPhone, donorName, showName } = parsed.data;
+  const { amountKr, flow, payerPhone, donorName, showName } = parsed.data;
+  const mcommerce = flow === 'mcommerce';
 
-  // E-commerce (push to a phone) only when the donor typed their own number; otherwise M-commerce.
+  // M-commerce (app switch) has no number to rate-limit on, so it gets a tighter per-IP bucket of its own.
+  if (mcommerce && payerPhone) { console.error('[swish] create refused', { reason: 'mcommerce request carried a phone number' }); return fail('Ogiltiga uppgifter.', 400); }
+  if (mcommerce && limited(`m:${ip}`, 5, 10 * 60_000)) { console.error('[swish] create refused', { reason: 'per-IP rate limit (mcommerce)' }); return fail('För många försök. Vänta en stund.', 429); }
+  // E-commerce (push to a phone) needs the donor's own number. No number and no explicit mcommerce flow is refused.
   let payerAlias: string | undefined, phoneHash: string | null = null;
+  if (!mcommerce && !payerPhone) { console.error('[swish] create refused', { reason: 'ecommerce request without a phone number' }); return fail('Ange ett giltigt svenskt mobilnummer.', 400); }
   if (payerPhone) {
     payerAlias = normalizeMobile(payerPhone) ?? undefined;
     if (!payerAlias) { console.error('[swish] create refused', { reason: 'payer phone is not a valid Swedish mobile number' }); return fail('Ange ett giltigt svenskt mobilnummer.', 400); }
@@ -100,13 +108,10 @@ export async function POST(req: NextRequest) {
       callbackIdentifier, payeeAlias: alias, amount: toSwishAmount(amountKr), currency: 'SEK',
       message: sanitizeMessage('Gåva Al-Rahma'), ...(payerAlias ? { payerAlias } : {})
     });
-    if (payerAlias) return NextResponse.json({ donationId: donation.id, next: { type: 'phone' } }, { headers: { 'Cache-Control': 'no-store' } });
+    if (payerAlias) return NextResponse.json({ id: donation.id, donationId: donation.id, next: { type: 'phone' } }, { headers: { 'Cache-Control': 'no-store' } });
+    // The token is only ever returned to the donor's browser. It is never logged or stored.
     if (!token) throw new SwishError(0, 'NO_TOKEN');
-    const status = `${baseUrl}/donera/status/${donation.id}`;
-    return NextResponse.json({
-      donationId: donation.id,
-      next: { type: 'app', url: `swish://paymentrequest?token=${encodeURIComponent(token)}&callbackurl=${encodeURIComponent(status)}` }
-    }, { headers: { 'Cache-Control': 'no-store' } });
+    return NextResponse.json(mcommerceResponse(donation.id, token), { headers: { 'Cache-Control': 'no-store' } });
   } catch (e) {
     logSwishFailure({ err: e, callbackUrl: `${baseUrl}/api/swish/callback/[token]`, payerAlias });
     const code = e instanceof SwishError ? e.errorCode ?? String(e.status) : 'UNKNOWN';
