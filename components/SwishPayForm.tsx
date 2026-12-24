@@ -165,7 +165,6 @@ export default function SwishPayForm({ lang }: { lang: Lang }) {
       {usePhone && <div className="mt-5">
         <label htmlFor="swish-phone" className={label}>{t(lang, 'swishPhone')}</label>
         <div className={box(errors.phone)}>
-          <span aria-hidden className="me-2 text-lg">📱</span>
           <input id="swish-phone" type="tel" inputMode="tel" autoComplete="tel" placeholder="070 123 45 67" value={phone} onChange={e => setPhone(e.target.value)} aria-invalid={!!errors.phone} aria-describedby="swish-phone-msg" className={input} dir="ltr" />
         </div>
         <p id="swish-phone-msg" role={errors.phone ? 'alert' : undefined} className={`mt-2 text-sm ${errors.phone ? 'text-red-300' : 'text-mosque-muted'}`}>{errors.phone || t(lang, 'swishPhoneHint')}</p>
