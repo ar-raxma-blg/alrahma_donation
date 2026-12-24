@@ -8,7 +8,8 @@ import PublicHeader from '@/components/PublicHeader';
 import LiveFeed from '@/components/LiveFeed';
 import ProgressCard from '@/components/ProgressCard';
 import { useT } from '@/components/TranslationProvider';
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
+import { cleanInviteCode } from '@/lib/invites';
 import { useLang } from '@/lib/use-lang';
 import type { Controller } from '@/lib/privacy-policy';
 import TrustInfo from '@/components/TrustInfo';
@@ -30,7 +31,7 @@ export default function TrackerClient({
   showLiveFeed = true,
   projectImageUrl = null,
   org,
-  inviteCode = null
+  inviteCode: inviteCodeProp = null
 }: {
   goal: number;
   raised: number;
@@ -48,6 +49,9 @@ export default function TrackerClient({
 }) {
   const t = useT();
   const [lang, setLang] = useLang('en');
+  // ?ref= is read here, not on the server, so the home page can be static/ISR.
+  const [inviteCode, setInviteCode] = useState<string | null>(inviteCodeProp);
+  useEffect(() => { const c = cleanInviteCode(new URLSearchParams(window.location.search).get('ref')); if (c) setInviteCode(c); }, []);
   const hasQr = !!(qrCodes.swish || qrCodes.paypal || qrCodes.card);
   const hasBank = !!qrCodes.bank?.rows?.length;
   // Per-language tab title + description (crawlers get the English defaults from layout.tsx).

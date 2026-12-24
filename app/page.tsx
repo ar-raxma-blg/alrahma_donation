@@ -2,42 +2,17 @@ import { createClient } from '@supabase/supabase-js';
 import { swishCommerceReady } from '@/lib/swish-commerce';
 import { paypalUrl, qrSvg, swishUrl } from '@/lib/qr';
 
-import { PublicDonation } from '@/lib/types';
-import { cleanInviteCode } from '@/lib/invites';
 import TrackerClient from './TrackerClient';
 import { supabaseAdmin } from '@/lib/supabase/server';
 import { resolveController } from '@/lib/privacy-policy';
 import TranslationProvider from '@/components/TranslationProvider';
 import { getTranslationOverrides } from '@/lib/translations-server';
 
-export const revalidate = 0; 
+// ISR: rendered at most once per 30 s instead of on every request. Nothing here may read cookies, headers or
+// searchParams (that would make it dynamic again); ?ref= is read in the browser (TrackerClient).
+export const revalidate = 30;
 
-// Dev-only preview data so the layout can be reviewed with realistic content.
-// Open /?demo=1 locally; ignored in production builds.
-function demoDonations(): PublicDonation[] {
-  const rows: [string, number, string | null, boolean, number][] = [
-    ['Ahmed Hassan', 5000, 'May Allah accept it from us all', false, 2],
-    ['Anonymous', 1000, null, true, 11],
-    ['Fatima Ali', 250, 'For my parents', false, 34],
-    ['Omar Yusuf', 10000, 'Sadaqah jariyah', false, 95],
-    ['Aisha Mohamed', 500, null, false, 180],
-    ['Anonymous', 2000, 'Barakallahu feekum', true, 360],
-    ['Ibrahim Nur', 100, null, false, 720],
-    ['Maryam Abdi', 7500, 'In memory of my grandfather', false, 1440]
-  ];
-  return rows.map(([display_name, amount_sek, message, is_anonymous, minsAgo], i) => ({
-    id: `demo-${i}`,
-    display_name,
-    amount_sek,
-    message,
-    is_anonymous,
-    created_at: new Date(Date.now() - minsAgo * 60_000).toISOString()
-  }));
-}
-
-export default async function TrackerPage({ searchParams: searchParamsPromise }: { searchParams: Promise<{ demo?: string; ref?: string }> }) {
-  const searchParams = await searchParamsPromise;
-  const demo = process.env.NODE_ENV !== 'production' && searchParams.demo === '1';
+export default async function TrackerPage() {
   // Public reads use the publishable key and the public_donations view; only
   // payment settings need the server key.
   const supabase = createClient(
@@ -95,17 +70,16 @@ export default async function TrackerPage({ searchParams: searchParamsPromise }:
     <TrackerClient
       qrCodes={qrCodes}
       goal={Number(totals?.goal_sek ?? 0)}
-      raised={demo ? 3250000 : Number(totals?.raised_sek ?? 0)}
-      updatedAt={demo ? null : totals?.updated_at ?? null}
-      refreshProgress={!demo}
-      initialDonations={demo ? demoDonations() : donations ?? []}
+      raised={Number(totals?.raised_sek ?? 0)}
+      updatedAt={totals?.updated_at ?? null}
+      refreshProgress
+      initialDonations={donations ?? []}
       subtitle={null}
       isLive={settings?.is_live ?? true}
       pausedMessage={settings?.paused_message ?? null}
       showLiveFeed={settings?.show_live_feed !== false}
       projectImageUrl={settings?.project_image_url || null}
       org={resolveController(settings?.privacy_policy)}
-      inviteCode={cleanInviteCode(searchParams.ref)}
     />
     </TranslationProvider>
   );
