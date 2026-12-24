@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Lang } from '@/lib/types';
 import SwishLogo from './SwishLogo';
 import { useT } from '@/components/TranslationProvider';
+import { armOpenFallback, browserFallbackEnv, browserPollEnv, buildSwishAppUrl, canReuseToken, detectDevice, fetchServerStatus, isFinal, startPolling, statusView, type Device } from '@/lib/swish/mcommerce';
 
 // Normalise 07xxxxxxxx / +467xxxxxxxx / 467xxxxxxxx to 467xxxxxxxx; null if not a Swedish mobile.
 export function normalizeSwishPhone(raw: string): string | null {
@@ -17,8 +18,6 @@ export function normalizeSwishPhone(raw: string): string | null {
 const PRESETS = [500, 1000, 1500, 2000];
 
 type Phase = 'idle' | 'starting' | 'waiting' | 'paid' | 'failed' | 'cancelled' | 'timeout';
-const POLL_MS = 3000;
-const GIVE_UP_MS = 4 * 60 * 1000; // Swish requests expire after about 3 minutes
 
 // Swish Handel: amount + mobile number instead of the static Swish QR/number.
 // POST /api/swish/donate starts the request; the callback confirms it; we poll /api/swish/status.
@@ -32,42 +31,78 @@ export default function SwishPayForm({ lang }: { lang: Lang }) {
   const [donationId, setDonationId] = useState<string | null>(null);
   const [paidAmount, setPaidAmount] = useState(0);
   const started = useRef(0);
+  // Mobile: "Öppna Swish" (app switch, no number). Desktop and in-app browsers: the phone-number flow.
+  const [device, setDevice] = useState<Device>('desktop');
+  const [usePhone, setUsePhone] = useState(true);
+  const [notOpened, setNotOpened] = useState(false);
+  const cancelFallback = useRef<() => void>(() => {});
+  // The token lives only in memory: never stored, never logged.
+  const issuedRef = useRef<{ id: string; token: string; at: number } | null>(null);
+  useEffect(() => {
+    const d = detectDevice(navigator.userAgent);
+    setDevice(d); setUsePhone(d !== 'mobile');
+    return () => cancelFallback.current();
+  }, []);
 
+  // Backoff polling of OUR status route (2 s, 3 s, 5 s, then 10 s; paused while the tab is hidden; 3 minutes).
   useEffect(() => {
     if (phase !== 'waiting' || !donationId) return;
-    let stop = false;
-    const tick = async () => {
-      if (stop) return;
-      if (Date.now() - started.current > GIVE_UP_MS) { setPhase('timeout'); return; }
-      try {
-        const res = await fetch(`/api/swish/status/${donationId}`, { cache: 'no-store' });
-        const { status } = await res.json();
-        if (stop) return;
-        if (status === 'confirmed') { setPhase('paid'); return; }
-        if (status === 'failed' || status === 'cancelled') { setPhase(status); return; }
-      } catch { /* network blip: keep polling */ }
-      if (!stop) timer = setTimeout(tick, POLL_MS);
-    };
-    let timer = setTimeout(tick, POLL_MS);
-    return () => { stop = true; clearTimeout(timer); };
+    return startPolling(browserPollEnv(), async () => {
+      const v = statusView(await fetchServerStatus(donationId), Date.now() - started.current);
+      if (v === 'paid') setPhase('paid');
+      else if (v === 'declined') setPhase('failed');
+      else if (v === 'cancelled') setPhase('cancelled');
+      else if (v === 'unconfirmed') setPhase('timeout');
+      return isFinal(v) || v === 'unconfirmed';
+    });
   }, [phase, donationId]);
 
-  async function submit(e: React.FormEvent) {
-    e.preventDefault();
+  // Switch to the Swish app (only ever from a tap). If the page is still visible after 4 s the app did not open.
+  function openApp(id: string, token: string) {
+    cancelFallback.current();
+    cancelFallback.current = armOpenFallback(browserFallbackEnv(), () => { setNotOpened(true); setPhase('idle'); });
+    window.location.href = buildSwishAppUrl(token, id, window.location.origin);
+  }
+
+  // "Öppnades inte Swish? Tryck här": same token while it is under 2.5 minutes old, a new request only after that.
+  function retryOpen() {
+    const issued = issuedRef.current;
+    if (issued && canReuseToken(issued.at, Date.now())) {
+      setNotOpened(false); setDonationId(issued.id); setPhase('waiting');
+      openApp(issued.id, issued.token);
+    } else {
+      issuedRef.current = null;
+      void submit();
+    }
+  }
+
+  // Runs only from the donor's tap on the button. M-commerce: no number, the server returns { id, token } and we
+  // switch to the Swish app in this same click flow.
+  async function submit(e?: React.FormEvent) {
+    e?.preventDefault();
+    const appFlow = !usePhone;
     const n = Number(amount);
     const next: typeof errors = {};
     if (!/^\d+$/.test(amount.trim()) || n < 10 || n > 100000) next.amount = t(lang, 'swishAmountErr');
-    const normalized = normalizeSwishPhone(phone);
-    if (!normalized) next.phone = t(lang, 'swishPhoneErr');
+    const normalized = appFlow ? null : normalizeSwishPhone(phone);
+    if (!appFlow && !normalized) next.phone = t(lang, 'swishPhoneErr');
     setErrors(next);
     if (next.amount || next.phone || phase === 'starting') return;
 
+    cancelFallback.current(); setNotOpened(false);
     setPhase('starting');
     try {
-      const res = await fetch('/api/swish/donate', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ amountKr: n, payerPhone: normalized, ...(name.trim() ? { donorName: name.trim(), showName: true } : {}) }) });
+      const who = name.trim() ? { donorName: name.trim(), showName: true } : {};
+      const payload = appFlow ? { amountKr: n, flow: 'mcommerce', ...who } : { amountKr: n, flow: 'ecommerce', payerPhone: normalized, ...who };
+      const res = await fetch('/api/swish/donate', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
       const body = await res.json().catch(() => ({}));
-      if (!res.ok || !body.donationId) { setErrors({ form: body.error || t(lang, 'swishStartErr') }); setPhase('idle'); return; }
-      setPaidAmount(n); setDonationId(body.donationId); started.current = Date.now(); setPhase('waiting');
+      const id: string | undefined = body.id ?? body.donationId;
+      if (!res.ok || !id || (appFlow && typeof body.token !== 'string')) { setErrors({ form: body.error || t(lang, 'swishStartErr') }); setPhase('idle'); return; }
+      setPaidAmount(n); setDonationId(id); started.current = Date.now(); setPhase('waiting');
+      if (appFlow) {
+        issuedRef.current = { id, token: body.token, at: Date.now() };
+        openApp(id, body.token);
+      }
     } catch {
       setErrors({ form: t(lang, 'swishStartErr') }); setPhase('idle');
     }
@@ -84,7 +119,7 @@ export default function SwishPayForm({ lang }: { lang: Lang }) {
         <SwishLogo className="mx-auto h-9 w-auto" />
         {phase === 'waiting' && <div aria-hidden className="mx-auto mt-5 h-8 w-8 animate-spin rounded-full border-4 border-white/20 border-t-mosque-goldLight" />}
         <p className={`mt-4 text-lg font-bold ${done ? 'text-mosque-goldLight' : 'text-white'}`}>{msg}</p>
-        {phase !== 'waiting' && !done && (
+        {phase !== 'waiting' && phase !== 'timeout' && !done && (
           <button type="button" onClick={reset} className="mt-5 inline-flex min-h-[48px] w-full items-center justify-center rounded-xl bg-mosque-goldLight px-5 text-base font-extrabold text-mosque-deep hover:brightness-110">{t(lang, 'swishRetry')}</button>
         )}
         <button type="button" onClick={reset} className="mt-3 inline-flex min-h-[48px] w-full items-center justify-center rounded-xl border border-white/20 px-5 text-base font-bold text-white hover:border-white/40">← {t(lang, 'swishBack')}</button>
@@ -119,14 +154,21 @@ export default function SwishPayForm({ lang }: { lang: Lang }) {
         {errors.amount && <p id="swish-amount-err" role="alert" className="mt-2 text-sm text-red-300">{errors.amount}</p>}
       </div>
 
-      <div className="mt-5">
+      {device === 'inapp' && <p role="note" className="mt-5 rounded-xl border border-mosque-goldLight/40 bg-mosque-goldLight/10 p-3 text-sm font-semibold text-white">{t(lang, 'swishInAppHint')}</p>}
+      {notOpened && (
+        <div role="alert" className="mt-5 rounded-xl border border-mosque-goldLight/40 bg-mosque-goldLight/10 p-3 text-sm text-white">
+          <button type="button" onClick={retryOpen} disabled={phase === 'starting'} className="inline-flex min-h-[44px] w-full items-center justify-center rounded-xl bg-mosque-goldLight px-4 text-sm font-extrabold text-mosque-deep hover:brightness-110 disabled:opacity-60">{t(lang, 'swishNotOpened')}</button>
+          <button type="button" onClick={() => { setUsePhone(true); setNotOpened(false); }} className="mt-2 inline-flex min-h-[44px] w-full items-center justify-center rounded-xl border border-white/20 px-4 text-sm font-bold text-white hover:border-white/40">{t(lang, 'swishUsePhone')}</button>
+        </div>
+      )}
+
+      {usePhone && <div className="mt-5">
         <label htmlFor="swish-phone" className={label}>{t(lang, 'swishPhone')}</label>
         <div className={box(errors.phone)}>
-          <span aria-hidden className="me-2 text-lg">📱</span>
           <input id="swish-phone" type="tel" inputMode="tel" autoComplete="tel" placeholder="070 123 45 67" value={phone} onChange={e => setPhone(e.target.value)} aria-invalid={!!errors.phone} aria-describedby="swish-phone-msg" className={input} dir="ltr" />
         </div>
         <p id="swish-phone-msg" role={errors.phone ? 'alert' : undefined} className={`mt-2 text-sm ${errors.phone ? 'text-red-300' : 'text-mosque-muted'}`}>{errors.phone || t(lang, 'swishPhoneHint')}</p>
-      </div>
+      </div>}
 
       <div className="mt-5">
         <label htmlFor="swish-name" className={label}>{t(lang, 'swishName')}</label>
@@ -138,8 +180,13 @@ export default function SwishPayForm({ lang }: { lang: Lang }) {
 
       <button type="submit" disabled={phase === 'starting'} className="mt-6 inline-flex min-h-[56px] w-full items-center justify-center gap-3 rounded-2xl bg-white px-5 text-lg font-extrabold text-[#1a1a1a] shadow-lg shadow-black/30 transition hover:brightness-95 active:scale-[0.99] disabled:opacity-60">
         <SwishLogo className="h-9 w-auto" />
-        {t(lang, 'swishPay')}
+        {usePhone ? t(lang, 'swishPay') : t(lang, 'swishOpenApp')}
       </button>
+      {device === 'mobile' && (
+        <button type="button" onClick={() => { setUsePhone(u => !u); setNotOpened(false); setErrors({}); }} className="mt-3 w-full text-center text-sm font-semibold text-mosque-muted underline underline-offset-4 hover:text-white">
+          {usePhone ? t(lang, 'swishUseApp') : t(lang, 'swishUsePhone')}
+        </button>
+      )}
       {errors.form && <p role="alert" className="mt-3 text-center text-sm text-mosque-goldLight">{errors.form}</p>}
     </form>
   );
